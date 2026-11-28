@@ -40,6 +40,7 @@ from src.evaluation import model_test as mt
 
 KIND = 'xgb_pairwise'
 FINAL_SET = 'base+h1+h3+h4'
+SETS = ('base', 'base+h1', 'base+h3', 'base+h1+h3', 'base+h1+h3+h4')   # 최종 세트 + 가설 기여 비교용(H2 없음)
 TRAIN_YEARS = (2001, 2020)
 INNER_YEAR = 2021
 FIRST_TEST_YEAR = 2022
@@ -69,7 +70,15 @@ def prepare(root: Path, config: dict, *, log=print) -> tuple[dict, periods.Perio
         panel = pd.read_parquet(root / cfg['PATHS']['panel'], columns=['stock_id', 'month', 'return', 'eligible'])
         eligibility = pd.read_parquet(root / cfg['PATHS']['eligibility'])
         grid = compute_h3_sigma_grid(panel, eligibility, last_base_month=period.last_base_month, last_month=period.end)
-        prep = bmr.prepare(root, cfg, 'boosting', input_transform='rank', h3_grid=grid, log=log)
+        # 쓰는 입력만 읽는다(깨끗한 폴더 시험 2026-11-29: bmr.prepare는 H2 등 모든 세트의 표를 읽어, 학습용 표가 없는
+        # 환경에서 멈춤). 안 쓰는 열을 빼도 fill_missing이라 학습·예측 행과 값은 같다(모델 해시로 확인).
+        needed = {c for s in SETS for c in bmr.input_sets('boosting')[s]}
+        specs = {n: v for n, v in bmr.feature_specs(cfg, 'boosting').items() if n in needed}
+        mi = config['BASE_FEATURES']['model_input']
+        prep = mt.prepare_inputs(root, cfg, h3_grid=grid, extra_features=specs, input_transform='rank', fill_missing=True,
+                                 exclude_train_target_months=mi['exclude_train_target_months'])
+        prep['family'] = 'boosting'
+        log(f"전처리: 학습 행 {prep['checks']['training_rows']:,}, 입력 표 {sorted({v['path'] for v in specs.values()})}")
     return prep, period, cfg
 
 
