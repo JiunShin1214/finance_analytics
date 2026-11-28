@@ -45,9 +45,10 @@ class EquityAsofTests(unittest.TestCase):
         decisions = pd.DataFrame([('r0', '3019', t1, 'unit_suspect', None)],
                                  columns=['receipt_id', 'equity', 'equity_tier', 'skip', 'override_id'])
         out, counts = checked_versions(versions, decisions, panel)
+        # 11-28 B: the failing first-day value is dropped; the corrected DataGuide value starts at the correction
         self.assertEqual(list(zip(out.source, out.equity, out.available_month)),
-                         [('dataguide_possibly_corrected', 3011.0, '2019-08')])
-        self.assertEqual(counts['fell_back_to_dataguide'], 1)
+                         [('dataguide_from_correction', 3011.0, '2019-10')])
+        self.assertEqual(counts['first_before_correction_dropped'], 1)
         ok = decisions.assign(skip=pd.array([pd.NA], dtype='string'))  # how a passing decision is stored
         out, counts = checked_versions(versions, ok, panel)
         self.assertEqual(list(zip(out.source, out.equity)), [('dart_first_before_correction', 3019.0),

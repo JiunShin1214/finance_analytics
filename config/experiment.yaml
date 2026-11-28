@@ -280,6 +280,12 @@ BASE_FEATURES:
 # 기간 끝·저장 위치(7-4 ③④, 2026-11-26 사용자 결정). src/periods.py가 읽는다.
 # 개발: development_end까지, 표는 PATHS 경로(data/interim·processed). 학습·검증·튜닝은 이 표만 읽는다.
 # 최종(--final): 교수님 CSV 전체(테스트·2026 포함). 기간 끝 = 교수님 CSV 마지막 달(자료에서 자동), 표는 final_dir에 같은 파일 이름.
+# 정정 보고서가 있는 자기자본 기간(누수 검토 C, 2026-11-28 사용자 결정 "가"). 이 보고서 기간부터 DART 원문 숫자가 없으면
+# DataGuide 값(정정 후 숫자일 수 있음)을 그 묶음 마지막 공시일부터만 쓴다(그 전은 직전 기간 값 이월). 공시 목록만 필요.
+# 근거: 2022~2025 표본 343묶음 대조, 정정 묶음 150개 중 4개가 정정 후 숫자를 첫 공시일부터 씀(정정 없는 195개는 0).
+# 2021년까지는 원문 대조 규칙 그대로(교수님 확인 대기). null이면 끔.
+EQUITY_CORRECTIONS:
+  list_rule_from: '2022-01'
 DATA_PERIOD:
   development_end: '2021-12'
   final_dir: data/final/
@@ -296,7 +302,7 @@ DATA_PERIOD:
   - name: asof_2021_09_quarter
     base_month: '2021-11'
     stocks: ['001080', '021820', '033250', '093240', '950210']
-    tables: {asof: all, h1_components: [bm], base_features: [rmw]}
+    tables: {asof: all, h1_components: [bm], base_features: [rmw, dy]}   # dy(11-29): 배당을 "그 달 이후 첫 정기보고서" 공시월부터 넣는데, 개발 DataGuide에 2021-09 분기 행이 없어 그 보고서(2021-11 접수)가 안 잡힘. 최종 표만 2021-11에 9월 배당 반영(001080·033250·093240 3칸)
   - name: h1_restandardized_2021_11        # 같은 달 B/M 4개가 바뀌어 그 달 표준화(z_bm·h1)가 함께 움직임
     base_month: '2021-11'
     tables: {h1: [z_bm, h1]}

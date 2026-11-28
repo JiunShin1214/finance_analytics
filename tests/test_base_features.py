@@ -131,18 +131,64 @@ class AccountingTests(unittest.TestCase):
 
 
 class IndustryTests(unittest.TestCase):
-    FIN = {'static_k': {'000001', '000002'},
-           'hist': {'000001': [('2017-12', False), ('2018-12', True), ('2020-12', True)]}}   # 2019-12 Hist. 빈칸
+    FIN = {'hist': {'000001': [('2017-12', False), ('2018-12', True), ('2020-12', True)],   # 2019-12 Hist. 빈칸
+                    '000003': [('2019-12', True)]}}
 
     def test_financial_rule(self):
+        """11-28 결정 A + 11-29 재검토: 그해 Hist.만 보고, 그 결산월까지 기록이 없으면 모름(None)."""
         f = lambda s, m: base.is_financial(self.FIN, s, m)
-        self.assertFalse(f('000001', '2017-12'))          # K이지만 그 해 Hist. 비금융(지주 전환 전)
+        self.assertFalse(f('000001', '2017-12'))          # 그 해 Hist. 비금융(지주 전환 전)
         self.assertTrue(f('000001', '2018-12'))
         self.assertTrue(f('000001', '2019-12'))           # Hist. 빈칸 → 이전 결산 값
-        self.assertTrue(f('000001', '2016-12'))           # 이전 값도 없음 → Static K
-        self.assertTrue(f('000002', '2010-12'))           # Hist. 전혀 없음 → Static K
-        self.assertFalse(f('000003', '2019-12'))          # K 아님(Hist.가 금융이어도 판정에 안 씀)
+        self.assertIsNone(f('000001', '2016-12'))         # 그때까지 기록 없음 → 모름(나중 기록은 안 봄)
+        self.assertIsNone(f('000002', '2010-12'))         # Hist. 전혀 없음 → 모름
+        self.assertTrue(f('000003', '2019-12'))           # 그 해 Hist. 금융(예: 지주회사) → 금융
         self.assertFalse(base.is_financial(None, '000001', '2019-12'))
+
+    def test_financial_rule_ignores_later_records(self):
+        """재검토 기준: 결산월 뒤의 업종 기록을 넣거나 빼도 그 결산월 판정이 같다."""
+        for later in ([('2011-12', True)], [('2011-12', False)], []):
+            fin = {'hist': {'000005': later}}
+            self.assertIsNone(base.is_financial(fin, '000005', '2010-12'))
+        fin = {'hist': {'000005': [('2009-12', False)]}}
+        for later in ([('2011-12', True)], []):
+            fin2 = {'hist': {'000005': [('2009-12', False)] + later}}
+            self.assertEqual(base.is_financial(fin2, '000005', '2010-12'), base.is_financial(fin, '000005', '2010-12'))
+
+    def test_dividend_known_from_next_periodic_report(self):
+        """11-29 재검토: 배당은 그 달 이후 처음 공시된 정기보고서(분기·반기·사업) 공시월부터. 보고서 없거나 날짜 없으면 안 넣음."""
+        import numpy as np
+        months = pd.period_range('2018-01', '2021-06', freq='M').astype(str)
+        D = pd.DataFrame(0.0, index=pd.Index(months, name='month'), columns=['000001', '000002', '000003'])
+        D.loc['2019-12', :] = 10.0            # 결산 배당
+        D.loc['2019-06', '000001'] = 5.0      # 중간 배당
+        reports = pd.DataFrame({'stock_code': ['000001', '000001', '000002'], 'month': ['2019-06', '2019-12', '2019-12'],
+                                'available_month': ['2019-08', '2020-03', None]})
+        known, rec = base.dividend_known_month(D, reports)
+        s = base.known_rolling_sum(D, known)
+        self.assertEqual(s.loc['2019-07', '000001'], 0.0)     # 6월 배당은 반기보고서(8월) 전엔 모름
+        self.assertEqual(s.loc['2019-08', '000001'], 5.0)
+        self.assertEqual(s.loc['2020-02', '000001'], 5.0)     # 12월 배당은 사업보고서(3월) 전엔 모름
+        self.assertEqual(s.loc['2020-03', '000001'], 15.0)
+        self.assertEqual(s.loc['2020-07', '000001'], 15.0)    # 6월 배당은 알려진 2019-08부터 12개월(2020-07까지)
+        self.assertEqual(s.loc['2020-08', '000001'], 10.0)
+        self.assertEqual(s.loc['2021-02', '000001'], 10.0)    # 12월 배당은 2020-03~2021-02
+        self.assertEqual(s.loc['2021-03', '000001'], 0.0)
+        self.assertEqual(s.loc['2020-11', '000002'], 0.0)     # 보고서 날짜 없음 → 안 넣음
+        self.assertEqual(s.loc['2020-11', '000003'], 0.0)     # 보고서 없음 → 안 넣음
+        self.assertTrue(np.isnan(s.loc['2018-11', '000001']))  # 12개월 창이 안 참
+
+    def test_dividend_ignores_reports_published_later(self):
+        """재검토 기준: t 뒤에 공시된 보고서(다른 결산월 포함)를 넣거나 빼도 t월 배당 합이 같다."""
+        months = pd.period_range('2019-01', '2021-12', freq='M').astype(str)
+        D = pd.DataFrame(0.0, index=pd.Index(months, name='month'), columns=['000001'])
+        D.loc['2019-06', '000001'] = 5.0
+        base_rep = pd.DataFrame({'stock_code': ['000001'], 'month': ['2019-06'], 'available_month': ['2019-08']})
+        extra = pd.DataFrame({'stock_code': ['000001'], 'month': ['2021-06'], 'available_month': ['2021-08']})   # 2021 보고서
+        a = base.known_rolling_sum(D, base.dividend_known_month(D, base_rep)[0])
+        b = base.known_rolling_sum(D, base.dividend_known_month(D, pd.concat([base_rep, extra]))[0])
+        pd.testing.assert_series_equal(a.loc[:'2021-07', '000001'], b.loc[:'2021-07', '000001'])
+        self.assertEqual(a.loc['2019-12', '000001'], 5.0)
 
     def _acc(self):
         st = pd.DataFrame({'code': 'A000001', 'stock_code': '000001', 'fy': ['2017', '2018'], 'month': ['2017-12', '2018-12'],

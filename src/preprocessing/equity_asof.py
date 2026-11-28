@@ -6,7 +6,8 @@ Principle: the value used in a month is the number that was public by that month
   corrections from their receipt, P1). A version whose value comes from DART must pass the DART rules the DART-only
   as-of applied: approved manual overrides and same-filing unit corrections first, then no unconfirmed statement date,
   no unit suspect, no failed owners identity. A failing DART version falls back to the DataGuide value from the first
-  receipt (marked possibly_corrected) or, for a later correction, is dropped.
+  receipt (marked possibly_corrected) or, for a later correction, is dropped. A failing first-day value before a known
+  correction is dropped too (2026-11-28 B): the DataGuide value then starts at the correcting receipt.
 - Month t: among versions usable by t, the newest balance sheet month wins (P5, P2 carries the previous period);
   inside it the latest version. P3: the value expires after the month that holds statement date + 18 months
   (compared with that base month's last trading day).
@@ -92,6 +93,12 @@ def checked_versions(versions: pd.DataFrame, decisions: pd.DataFrame, panel: pd.
                     v.update(equity=float(d["equity"]), tier=d["equity_tier"])
                 elif v["source"] == "dart_correction":
                     counts["correction_dropped"] += 1
+                    continue
+                elif v["source"] == "dart_first_before_correction":
+                    # B (2026-11-28): the DataGuide value is the corrected one, known only from the correcting receipt.
+                    # Falling back to it from the first receipt would use it early; drop this version and let the
+                    # dataguide_from_correction version start at the correction (P2 carries the previous period).
+                    counts["first_before_correction_dropped"] = counts.get("first_before_correction_dropped", 0) + 1
                     continue
                 else:
                     counts["fell_back_to_dataguide"] += 1

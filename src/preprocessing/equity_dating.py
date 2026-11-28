@@ -425,14 +425,19 @@ def compare_with_dart(panel: pd.DataFrame, filings: pd.DataFrame, decisions: dic
 
 
 def correction_versions(panel: pd.DataFrame, filings: pd.DataFrame, decisions: dict[str, tuple[float, str]],
-                        amounts: dict[str, list[float]], last_days: pd.Series) -> pd.DataFrame:
+                        amounts: dict[str, list[float]], last_days: pd.Series,
+                        list_rule_from: str | None = None) -> pd.DataFrame:
     """B3 (user decision 2026-11-04): corrections are never back-dated (P1) and replace a value from their receipt (P10).
 
     Each dated value becomes one or more versions (value, receipt, usable month):
     - DataGuide holds the corrected value (dart_compare later_filing_only): until the correcting receipt the first-day
       DART value is used (its own tier); from the correcting receipt the DataGuide value. When the first-day original
-      gave no value, the DataGuide value is used from the first receipt and marked
-      dataguide_possibly_corrected (user decision 2026-11-04: a known limit, an exception to P1).
+      gave no value, the DataGuide value is used only from the correcting receipt (user decision 2026-11-28 B; before:
+      from the first receipt, marked dataguide_possibly_corrected). Before it, P2 carries the previous period.
+    - No DART original value for the group (dart_compare no_dart_value), the group has later versions and its period
+      label is at least list_rule_from (user decision 2026-11-28 C 가, config EQUITY_CORRECTIONS.list_rule_from): the
+      DataGuide value may be any later version's amount, and only the filing list is known, so it is used from the last
+      later receipt of the group (source dataguide_after_last_version). Needs no original, so it runs unattended.
     - After the anchor, every later DART version of the same filing group whose decision has the DataGuide tier and a
       different amount starts a new version (dart_correction). Groups whose DART value differs for other reasons
       (tier_only, unexplained) are left to B4.
@@ -458,10 +463,12 @@ def correction_versions(panel: pd.DataFrame, filings: pd.DataFrame, decisions: d
             dec = next((decisions[x] for x in first if x in decisions), None)
             if dec:
                 versions.append((dec[0], dec[1], r.rcept_no, r.rcept_dt, "dart_first_before_correction"))
-                versions.append((r.equity, r.tier, later[fix], info.loc[later[fix], "rcept_dt"], "dataguide_from_correction"))
-            else:
-                versions.append((r.equity, r.tier, r.rcept_no, r.rcept_dt, "dataguide_possibly_corrected"))
+            versions.append((r.equity, r.tier, later[fix], info.loc[later[fix], "rcept_dt"], "dataguide_from_correction"))
             start = fix + 1
+        elif (list_rule_from and r.dart_compare == "no_dart_value" and later
+              and str(r.month) >= list_rule_from):
+            last = later[-1]
+            versions.append((r.equity, r.tier, last, info.loc[last, "rcept_dt"], "dataguide_after_last_version"))
         else:
             versions.append((r.equity, r.tier, r.rcept_no, r.rcept_dt, "dataguide"))
         if r.dart_compare in ("same", "later_filing_only"):
@@ -562,7 +569,8 @@ def build(root: Path, raw: Path = RAW, *, include_test: bool = False) -> tuple[p
             codes |= set(next(csv.reader(stream))[1:])
     panel["panel"] = panel.stock_code.isin(codes)
     p = panel[panel.panel]
-    versions = correction_versions(p, filings, decisions, amounts, last_days)
+    list_rule_from = (config.get("EQUITY_CORRECTIONS") or {}).get("list_rule_from")
+    versions = correction_versions(p, filings, decisions, amounts, last_days, list_rule_from=list_rule_from)
     late = versions[versions.source.ne("dataguide")]
     summary = {"rows": len(panel), "panel_rows": len(p), "panel_companies": int(p.stock_code.nunique()),
                "rows_without_fiscal_month": without_fiscal_month,

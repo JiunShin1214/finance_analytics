@@ -21,6 +21,7 @@ import argparse
 import itertools
 import json
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -40,6 +41,24 @@ BOOSTING_SETS = ('ind:sigma', 'ind:size+bm+mom+sigma', 'idx:h1', 'idx:h1+sigma')
 BOOSTING_PHASES = {'individual': ('ind:size+bm+mom+sigma',), 'index': ('ind:sigma', 'idx:h1', 'idx:h1+sigma')}
 WINSOR_Q = (0.01, 0.99)
 BASE_FIRST, BASE_LAST = '2000-12', '2021-11'          # 목표월 2001-01~2021-12
+DEV_LAST_MONTH, TEST_TARGET_START = '2021-12', '2022-01'
+FINAL_SCOPE = False   # 최종 예측(src.final_predict)만 final_scope()로 켠다. 꺼져 있으면 개발 기간 차단 그대로.
+
+
+@contextmanager
+def final_scope(last_base_month: str, last_month: str):
+    """최종 예측 단계 전용(7-4 ⑩, 2026-11-29): 개발 기간 차단(기준월 2021-11·자료 2021-12·목표월 2022 이후 거부·
+    FINAL_TEST_ENABLED 검사)을 이 블록 안에서만 자료 끝(src.periods final)까지 넓힌다. 학습 행은 부르는 쪽이 Fold로
+    2001~2020(내부 검증 2021)에 묶는다. 블록을 나가면 원래 값으로 돌아간다."""
+    global BASE_LAST, DEV_LAST_MONTH, TEST_TARGET_START, FINAL_SCOPE
+    from src.preprocessing import panel as panel_mod
+    saved = BASE_LAST, DEV_LAST_MONTH, TEST_TARGET_START, FINAL_SCOPE, panel_mod.TARGET_LAST_MONTH
+    BASE_LAST, DEV_LAST_MONTH, TEST_TARGET_START, FINAL_SCOPE = last_base_month, last_month, '9999-12', True
+    panel_mod.TARGET_LAST_MONTH = '9999-12'   # 자료 끝 다음 달(정답 없는 예측 행)까지 목표월을 붙인다
+    try:
+        yield
+    finally:
+        BASE_LAST, DEV_LAST_MONTH, TEST_TARGET_START, FINAL_SCOPE, panel_mod.TARGET_LAST_MONTH = saved
 TRAIN_START, INDEX_TRAIN_START = 2001, 2001           # ② 학습 시작(config 기본값과 같음), 지수형 ① 학습 시작
 INDEX_FIRST_YEAR = INDEX_TRAIN_START + 2              # 지수형 ① 첫해: 학습 2001·검증 2002 → 2003(지수형은 H2 실험만 사용)
 PERIODS = {'2006~2010': (2006, 2010), '2011~2021': (2011, 2021), '2018~2021': (2018, 2021)}
@@ -147,7 +166,7 @@ def build_model_data(comp: pd.DataFrame, sigma_grid: pd.DataFrame, returns: pd.D
     r.attrs['units'] = units
     d = join_training_targets(d.drop(columns='eligible_h3'), r)
     d = d.sort_values(['target_month', 'stock_id']).reset_index(drop=True)
-    if d.target_month.ge('2022-01').any():
+    if d.target_month.ge(TEST_TARGET_START).any():
         raise PermissionError('test_period_in_samples')
     elig = d.eligible.eq(True).fillna(False).to_numpy(bool)
     avail = {p: d[p + '_available'].eq(True).to_numpy(bool) & elig for p in H1_PARTS}
@@ -264,11 +283,12 @@ def prepare_inputs(root: Path, config, *, h3_grid: pd.DataFrame | None = None, e
     fill_missing: 빈 입력을 0(그 달 평균)으로 채워 학습에도 쓴다(2026-11-21 예외, build_model_data). exclude_train_target_months:
     학습·내부 검증에서 뺄 목표월(예: 시장 변동성 12개월 창이 안 찬 2001-01·02). 예측·채점 행은 그대로.
     """
-    check_no_test(config)
-    verify_no_test_access(stage='validate', declared_target_years=list(range(2001, 2022)), source_scope_verified=True)
+    if not FINAL_SCOPE:
+        check_no_test(config)
+        verify_no_test_access(stage='validate', declared_target_years=list(range(2001, 2022)), source_scope_verified=True)
     paths = config['PATHS']
     panel = pd.read_parquet(root / paths['panel'], columns=['stock_id', 'month', 'return', 'eligible'])
-    if not panel.month.between('2000-01', '2021-12').all():
+    if not panel.month.between('2000-01', DEV_LAST_MONTH).all():
         raise PermissionError('development_months_only')
     eligibility = pd.read_parquet(root / paths['eligibility'])
     comp = pd.read_parquet(root / paths['h1_components'])

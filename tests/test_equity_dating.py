@@ -204,7 +204,30 @@ class DataGuideEquityTests(unittest.TestCase):
         self.assertEqual(list(zip(out.stock_code, out.equity, out.source, out.available_month)), [
             ('000001', 3019e9, 'dart_first_before_correction', '2019-08'), ('000001', 3011e9, 'dataguide_from_correction', '2019-10'),
             ('000002', 1044e8, 'dataguide', '2014-04'), ('000002', 1078e8, 'dart_correction', '2014-04'),  # s2: other tier ignored
-            ('000003', 5e9, 'dataguide_possibly_corrected', '2019-08')])
+            ('000003', 5e9, 'dataguide_from_correction', '2019-10')])   # 11-28 B: first unread → from the correction only
+
+    def test_list_rule_uses_value_from_last_version_without_originals(self):
+        """11-28 C 가: no DART original (no_dart_value) and a later version → the DataGuide value only from the last one."""
+        import pandas as pd
+        from src.preprocessing.equity_dating import correction_versions, last_trading_days
+        filings = pd.DataFrame([('c1', 'a0', '20230320', '사업', '2022-12'), ('c1', 'a1', '20230410', '사업', '2022-12'),
+                                ('c1', 'a2', '20230615', '사업', '2022-12'),
+                                ('c2', 'b0', '20230320', '사업', '2022-12'),
+                                ('c3', 'd0', '20210320', '사업', '2020-12'), ('c3', 'd1', '20210610', '사업', '2020-12')],
+                               columns=['corp_code', 'rcept_no', 'rcept_dt', 'report_kind', 'report_period_label'])
+        t1 = 'T1_consolidated_owners'
+        row = lambda code, month, rc, dt: dict(stock_code=code, month=month, tier=t1, equity=1e9, rcept_no=rc, rcept_dt=dt,
+                                               same_day_receipts=rc, dart_compare='no_dart_value')
+        panel = pd.DataFrame([row('000001', '2022-12', 'a0', '20230320'), row('000002', '2022-12', 'b0', '20230320'),
+                              row('000003', '2020-12', 'd0', '20210320')])
+        days = last_trading_days(pd.Series(pd.to_datetime(['2021-03-31', '2021-06-30', '2023-03-31', '2023-06-30'])))
+        out = correction_versions(panel, filings, {}, {}, days, list_rule_from='2022-01')
+        self.assertEqual(list(zip(out.stock_code, out.source, out.rcept_no, out.available_month)), [
+            ('000001', 'dataguide_after_last_version', 'a2', '2023-06'),   # two corrections → the last one
+            ('000002', 'dataguide', 'b0', '2023-03'),                      # no correction → first receipt as before
+            ('000003', 'dataguide', 'd0', '2021-03')])                     # before list_rule_from → unchanged
+        off = correction_versions(panel, filings, {}, {}, days)
+        self.assertEqual(off.source.tolist(), ['dataguide'] * 3)          # switch off (null) → previous behaviour
 
     def test_month_override_moves_only_listed_rows_and_refuses_stale_entries(self):
         import pandas as pd
