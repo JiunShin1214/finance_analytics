@@ -169,12 +169,15 @@ def check_history(root: Path, config: dict) -> dict:
     rules = config["DATA_PERIOD"].get("known_history_changes") or []
     out = {}
     expected = {}
-    if any(r.get("verify") == "h1_from_patched_components" for r in rules):
+    dev_ok = all((root / periods.table_path(config, n)).is_file() for n in TABLES)
+    if dev_ok and any(r.get("verify") == "h1_from_patched_components" for r in rules):
         expected["h1"] = h1_expected(root, config, c, rules)
     for name in TABLES:
         new = pd.read_parquet(root / periods.table_path(c, name, final=True))
-        res = {"vs_development": compare(name, pd.read_parquet(root / periods.table_path(config, name)), new, rules,
-                                         expected.get(name))}
+        dev = root / periods.table_path(config, name)
+        # 2026-11-29 깨끗한 폴더 시험: 학습용 표가 없는 환경(교수님 실행 등)에서는 그 비교를 건너뛰고 기록만 한다
+        res = {"vs_development": compare(name, pd.read_parquet(dev), new, rules, expected.get(name)) if dev.is_file()
+               else {"skipped": "development_table_missing", "path": dev.as_posix(), "violations": {}}}
         previous = root / periods.table_path(config, name, final=True)
         if previous.is_file():
             res["vs_previous_final"] = compare(name, pd.read_parquet(previous), new, [])
