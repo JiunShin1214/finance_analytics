@@ -6,6 +6,38 @@
 금융데이터인텔리전스 2026년 2학기 팀05 프로젝트.
 기업 특성과 통화정책·경제뉴스 정보를 활용하여 KOSPI 보통주의 차월 수익률과 종목 간 상대순위를 예측한다.
 
+## 0. 최종 모델과 실행 (2026-11-29)
+
+아래 1~11절은 연구 초기 명세와 중간 기록을 담고 있다. 최종 모델·실행 방법은 이 절이 우선한다.
+
+| 항목 | 내용 |
+| --- | --- |
+| 모델 | XGBoost pairwise 순위 학습(정답 = 그 달 수익률 10분위), 깊이 3, 학습률 0.01, 트리 500, L2 0, 짝 8개(seed 0) |
+| 입력 | 기본 피처 + H1 + H3 + H4, 30개. H2는 검증에서 도움이 확인되지 않아 제외 |
+| 입력 변환 | 매달 순위 [−1, 1]. 시장 공통 4개·H4 두 열은 값 그대로, 빈 칸은 0 |
+| 학습 | 목표월 2001~2020(2001-01·02 제외). 2021년은 H3 감쇠계수를 고르는 데만 사용 |
+| 예측 | 2022년 이후는 저장된 모델로 예측만 하고 다시 학습하지 않는다 |
+| 검증 | 2006~2021년, 해마다 앞 해까지로 학습하는 16 Fold |
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# 1) 원자료 → 최종 표 10개(data/final/). 약 20분
+.\.venv\Scripts\python.exe -B -X utf8 -m src.final_build --execute
+# 2) 저장된 모델(models/final/)로 예측. 약 3분. 결과는 outputs/final/predict/<시각>/
+.\.venv\Scripts\python.exe -B -X utf8 -m src.final_predict predict --execute
+# 테스트
+.\.venv\Scripts\python.exe -B -X utf8 -m unittest discover -s tests -p 'test_*.py'
+```
+
+- `data/`와 `models/`는 Git에 없다. 원자료, 공시 표 2개(`data/interim/dart_filings.parquet`, `dart_equity_facts.parquet`),
+  DART 원문(`data/raw/opendart/`), 모델 파일(`models/final/`)을 따로 받아 같은 위치에 둔다.
+- 1)은 새로 만든 표의 과거 값이 기존 표와 다르면 표를 바꾸지 않고 멈춘다. 2)는 모델 파일 해시가 기록과 다르면 멈춘다.
+- 결과 파일: `predictions_self_test.csv`(2022-01~2025-12), 2026년 자료가 있으면 `predictions.csv`(2026-01~06).
+- 결과 분석: `src/evaluation/`의 `final_analysis`(검정·포트폴리오), `final_leak_check`(누수 점검), `final_robustness`(강건성),
+  `final_shap_figures`(SHAP 그림).
+- 2026년 교수님 CSV의 형식과 예측 파일의 열 형식은 확정 전이다.
+
 ## 1. 프로젝트 목적
 
 기준월 말까지 이용 가능한 정보가 차월 종목별 수익률의 상대순위를 설명하는지 검증한다. 정형 금융 특징을 사용하는 기준모형에 정책·뉴스 특징을 추가하고, OLS·Ridge·MLP를 같은 종목·기간·검증 구간에서 비교한다.
@@ -251,7 +283,7 @@ $cfg = 'config/experiment.yaml'
 
 ### 단계별 실행
 
-다음은 파이프라인 구현 후 사용할 명령 형식이다. 현재 CLI 인자 처리와 단계 실행 함수는 미구현 상태이므로 명령 실행은 아직 지원하지 않는다.
+초기에 계획한 명령 형식이다. 최종 실행은 0절을 따른다. `ingest`·`features`와 H1·H3 분석 단계는 동작하고, `validate`는 구현하지 않았으며 `final-test`는 차단되어 있다.
 
 ```powershell
 & $runPython -m src.pipeline --config $cfg --stage ingest
@@ -289,7 +321,7 @@ $cfg = 'config/experiment.yaml'
 
 ## 10. 구현 상태
 
-2026-11-08 기준.
+2026-11-08 기준 기록이다. 현재 최종 모델·실행은 0절을 따른다.
 
 - 구현: 입력 계약, 자기자본 공개시점 결합, 상장 적격성, 공통 패널 생성, H1 특징·점수, H1·H3 가용성 관측, H1 합성 방식 비교·가설검정.
 - 모형 학습·공통 표본 통합·최종평가는 STUB/PLANNED다. H2·H4는 다른 팀원 담당이다.
@@ -300,7 +332,7 @@ $cfg = 'config/experiment.yaml'
 - 계산은 `data/`의 입력과 코드·설정을 사용한다. `outputs/`가 비어 있어도 실행할 수 있으며 노션 연결을 요구하지 않는다.
 - 특징 생성에 필요한 공통 입력은 `data/interim/{panel,eligibility,asof}.parquet`다. H1 분석은 `data/processed/{h1_components,mom,h1}.parquet`도 사용한다.
 - 일반·부호 제약 주성분의 계수와 점수는 기존 특징표에서 같은 산식으로 계산해 메모리에서 전달한다. 실행을 위한 계수·점수 파일을 추가하지 않는다.
-- 공시 공통 입력은 `data/interim/dart_filings.parquet`(공시 접수 정보 228,425행)과 `data/interim/dart_equity_facts.parquet`(공시에서 추출한 회계 관측값 345,282행)이다. 공시별 자기자본 선택·단위 판정은 `dart_extract`가 계산하며, 공개일 결합과 정정 버전은 `equity_dating`, 기준월별 사용 값은 `equity_asof`가 계산한다.
+- 공시 공통 입력은 `data/interim/dart_filings.parquet`(공시 접수 정보 283,398행, 2025년까지)과 `data/interim/dart_equity_facts.parquet`(공시에서 추출한 회계 관측값 345,282행)이다. 공시별 자기자본 선택·단위 판정은 `dart_extract`가 계산하며, 공개일 결합과 정정 버전은 `equity_dating`, 기준월별 사용 값은 `equity_asof`가 계산한다.
 - `data/`에는 실행 로그·응답 캐시 목록·재개 상태를 준비하지 않아도 된다. 공시 공통표는 관측값, 공시 형식, 표 위치와 출처를 보존한다. 동일 금액의 반복 관측과 표 내부 구성항목 확인 정보는 기존 선택 규칙에 사용하므로 유지한다.
 - 수집 도구의 새 운영 기록은 `outputs/collection/`에 쓴다. 수집 감사·재개 명령은 운영 기록을 다루는 별도 도구이며, 특징 생성·분석·가설검정의 선행 단계에 포함되지 않는다.
 - `outputs/run_id/`는 명령·입력/코드 해시·건수·검사 결과와 결과 사본을 보관한다. 후속 계산에서 과거 실행 폴더를 읽지 않는다.
