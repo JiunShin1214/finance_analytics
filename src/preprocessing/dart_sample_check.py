@@ -173,8 +173,14 @@ def main(argv=None) -> None:
     ap.add_argument('command', choices=['collect', 'compare'])
     ap.add_argument('--execute', action='store_true', help='실제 요청(없으면 표본 건수만 출력)')
     ap.add_argument('--max-calls', type=int, default=1000, help='이번 실행의 요청 상한(실패·재시도 포함)')
+    ap.add_argument('--name', default=NAME, help='실행 이름(폴더). 기본 이름이 아니면 첫 실행 때 --selection이 필요')
+    ap.add_argument('--selection', help='collect: 미리 고정한 공시 목록 CSV(열은 select()와 같음)')
     args = ap.parse_args(argv)
     root = Path.cwd().resolve()
+    if args.command == 'compare' and args.name != NAME:
+        ap.error('compare는 기본 표본만 지원')
+    if not args.name.replace('_', '').replace('-', '').isalnum() or (args.selection and args.name == NAME):
+        ap.error('이름은 영문·숫자·_·-만, 기본 표본에는 --selection을 쓸 수 없음')
     if args.command == 'compare':
         table, summary = compare(root)
         print(json.dumps(summary, ensure_ascii=False, indent=2))
@@ -187,14 +193,23 @@ def main(argv=None) -> None:
                                                      ensure_ascii=False, indent=2), encoding='utf-8')
             print('저장:', out)
         return
-    folder = root / OUTPUT / NAME
+    folder = root / OUTPUT / args.name
     frozen = folder / 'selection.csv'
-    frame = pd.read_csv(frozen, dtype=str, keep_default_na=False) if frozen.exists() else select(root)
+    if frozen.exists():
+        frame = pd.read_csv(frozen, dtype=str, keep_default_na=False)
+    elif args.selection:
+        frame = pd.read_csv(root / args.selection, dtype=str, keep_default_na=False)
+        if frame.rcept_no.duplicated().any() or not frame.rcept_no.str.fullmatch(r'\d{14}').all():
+            raise ValueError('bad_receipts_in_selection')
+    elif args.name == NAME:
+        frame = select(root)
+    else:
+        ap.error('처음 실행하는 이름에는 --selection이 필요')
     summary = {'filings': len(frame), 'groups': int(frame.group_id.nunique()),
                'by_sample': frame.drop_duplicates('group_id')['sample'].value_counts().to_dict(),
                'by_year_kind': {f'{y}|{k}': int(n) for (y, k), n in
                                 frame.groupby([frame.report_period_label.str[:4], 'report_kind']).size().items()},
-               'run_dir': str(folder.relative_to(root)), 'raw_dir': str((RAW / NAME).as_posix()),
+               'run_dir': str(folder.relative_to(root)), 'raw_dir': str((RAW / args.name).as_posix()),
                'selection_frozen': frozen.exists(), 'max_calls': args.max_calls, 'network_enabled': args.execute}
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     if not args.execute:

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -29,7 +30,8 @@ from scipy import stats
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL = ROOT / "outputs/model_results/jiun"
-DRIVE = Path("G:/내 드라이브/model_results/jiun")
+# main_v3 XGB 결과 폴더가 있는 곳(당시 기록). 다른 곳에 있으면 환경변수 MODEL_RESULTS_DIR로 알려 준다.
+DRIVE = Path(os.environ.get("MODEL_RESULTS_DIR", str(LOCAL)))
 RUNS = {"xgb_pairwise": DRIVE / "20261126T014119_main_v3_xgb_pairwise_basefeat",
         "xgb_rankreg": DRIVE / "20261126T014119_main_v3_xgb_rankreg_basefeat",
         "lgb_rankreg": LOCAL / "20261126T102145_main_v3_lgb_rankreg_basefeat"}

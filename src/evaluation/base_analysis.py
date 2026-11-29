@@ -104,7 +104,8 @@ def correlations(d: pd.DataFrame) -> pd.DataFrame:
 
 def dividend_check(root: Path, d_all: pd.DataFrame, panel: pd.DataFrame) -> dict:
     """추정 배당 기여분 대조: 다음 해 4월 dy × 4월 말 시가총액(사업보고서가 공시된 뒤라 12월까지 12개월 합) vs DataGuide
-    현금배당액(보통주), 12월 결산, 2011~2020 사업연도(2026-11-29: 새 dy 정의에 맞춰 12월 → 다음 해 4월)."""
+    현금배당액(보통주), 12월 결산, 2011~2020 사업연도(2026-11-29: 새 dy 정의에 맞춰 12월 → 다음 해 4월).
+    dy의 창이 실제로 그 사업연도 12월까지인 행만 쓴다(공시가 늦거나 1분기 보고서가 일찍 나오면 4월에 다른 달까지라 비교 대상이 아님)."""
     path = root / EXTERNAL / '2009_2021_개별_feature.xlsx'
     fmp = root / EXTERNAL / '2009_2021_연결.xlsx'
     guard_development(path)
@@ -117,10 +118,17 @@ def dividend_check(root: Path, d_all: pd.DataFrame, panel: pd.DataFrame) -> dict
     x = d_all[d_all.base_month.str.endswith('-04') & d_all.eligible.eq(True)][['stock_id', 'base_month', 'dy']]
     x = x.merge(cap, on=['stock_id', 'base_month']).merge(dg[['stock_id', 'base_month', 'div']], on=['stock_id', 'base_month'])
     x = x[x.base_month.between('2012-04', '2021-04') & x.dy.notna()]
+    from src.features.base import annual_statements, latest_report_end
+    reports = annual_statements(root).attrs['periodic_reports']
+    end = latest_report_end(sorted(x.base_month.unique()), sorted(x.stock_id.unique()), reports).stack(future_stack=True)
+    chosen = end.reindex(pd.MultiIndex.from_frame(x[['base_month', 'stock_id']])).to_numpy()
+    same_window = chosen == pd.PeriodIndex(x.base_month, freq='M').asi8 - 4       # 전년 12월
+    other_window = int((~same_window).sum())
+    x = x[same_window].copy()
     x['impl'] = x.dy * x.market_cap
     pos = x[x['div'] > 0]
     ratio = pos.impl / pos['div']
-    return {'firm_years': int(len(x)), 'dividend_payers': int(len(pos)),
+    return {'firm_years': int(len(x)), 'other_window_excluded': other_window, 'dividend_payers': int(len(pos)),
             'spearman_amount_payers': round(float(pos.impl.corr(pos['div'], method='spearman')), 4),
             'ratio_median': round(float(ratio.median()), 4), 'within_20pct': round(float(((ratio - 1).abs() <= .2).mean()), 4),
             'spearman_yield_all': round(float(x.dy.corr(x['div'] / x.market_cap, method='spearman')), 4)}
