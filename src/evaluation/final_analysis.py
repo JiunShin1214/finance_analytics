@@ -7,7 +7,9 @@
 다른 모델(LGB·XGB 순위 회귀·선형)과의 비교는 넣지 않는다(2026-11-29 사용자: 다른 모델은 다시 학습하지 않음).
 
 검정 규칙은 validation_analysis와 같다: 평균 월별 IC·IC 차이의 Newey-West t(시차 floor(4(T/100)^(2/9))), 가설 3개 Holm,
-Harvey·Liu·Zhu t > 3 표시. 포트폴리오는 매달 예측 순위 10분위, 동일·시가총액(기준월 말) 가중. 공매도 금지 구간(목표월 근사):
+Harvey·Liu·Zhu t > 3 표시. 포트폴리오는 기준월 말 시가총액이 있는 적격 종목으로
+예측 순위 10분위와 비중(동일·시가총액)을 먼저 정한다(다음 달 수익률을 보지 않음, 2026-11-29 수정). 다음 달 수익률이 없는 종목은
+평균에서 뺀 조건부 성과와 0으로 둔 민감도를 함께 낸다. 공매도 금지 구간(목표월 근사):
 검증 2020-03~2021-05, 테스트 2023-11~2025-03. 금리 국면: 같은 방향 기준금리 변경의 첫 달~마지막 달 = 인상기·인하기,
 그 밖은 동결기(목표월 기준, 관례 정의). 기준금리 변경일: 2021년까지 src.h2 공식 표 전사, 2022~2025는 한국은행 공식 표
 (https://www.bok.or.kr/portal/singl/baseRate/list.do?dataSeCd=01&menuNo=200761, 2026-11-29 조회).
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import json
 import math
+import pickle
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -58,14 +61,47 @@ def rate_regimes(last_month: str) -> pd.Series:
     return out
 
 
-def validation_inputs(folder: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
+def validation_inputs(folder: Path, root: Path = ROOT, config: dict | None = None) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """(월별 IC, 최종 세트의 모든 행 예측, 확인 기록). 저장 예측에는 다음 달 수익률이 있는 행만 있어, 포트폴리오 구성에 필요한
+    나머지 행은 저장된 Fold 모델로 예측한다(학습 없음). 저장 예측과 다시 만든 예측이 다르면(입력 표가 바뀐 경우) 멈춘다."""
     m = pd.read_csv(folder / 'monthly_ic.csv')
     m = m[m.scope.eq('full') & m.model.eq('xgb_pairwise')]
     ics = m.pivot_table(index='target_month', columns='input_set', values='ic')[SETS]
     v = pd.read_parquet(folder / 'validation_predictions.parquet')
     col = [c for c in v.columns if f'|{FINAL}|' in c]
     assert len(col) == 1, col
-    return ics, v[['stock_id', 'target_month', 'y']].assign(score=v[col[0]])
+    saved = v[['stock_id', 'target_month', 'y']].assign(score=v[col[0]])
+    with (folder / 'models.pkl').open('rb') as f:
+        models = [x for x in pickle.load(f) if x['input_set'] == FINAL and x['model'] == 'xgb_pairwise']
+    pred, record = all_row_predictions(root, config, models)
+    return ics, pred, {**record, **check_saved(saved, pred)}
+
+
+def all_row_predictions(root: Path, config: dict, models: list) -> tuple[pd.DataFrame, dict]:
+    import xgboost as xgb
+    from src.evaluation import base_model_runs as bmr
+    from src.evaluation import model_test as mt
+    from src.features.h3 import compute_h3_sigma_grid
+    panel = pd.read_parquet(root / config['PATHS']['panel'], columns=['stock_id', 'month', 'return', 'eligible'])
+    elig = pd.read_parquet(root / config['PATHS']['eligibility'])
+    d = bmr.prepare(root, config, 'boosting', input_transform='rank', h3_grid=compute_h3_sigma_grid(panel, elig))['data']
+    parts = []
+    for m in models:
+        x = d[d.year.eq(m['valid_year'])]
+        booster = mt.boosting.load_model(m['library'], m['raw'], device='cpu')
+        score = booster.predict(xgb.DMatrix(x[m['columns']].to_numpy(float)), iteration_range=(0, int(m['n_trees'])))
+        parts.append(x[['stock_id', 'target_month', 'eligible', 'y']].assign(score=score))
+    out = pd.concat(parts, ignore_index=True)
+    return out, {'folds': len(models), 'rows': int(len(out)), 'rows_without_return': int(out.y.isna().sum()),
+                 'ineligible_rows_with_return': int((out.y.notna() & ~out.eligible.eq(True)).sum())}
+
+
+def check_saved(saved: pd.DataFrame, pred: pd.DataFrame, tol: float = 1e-4) -> dict:
+    j = saved.merge(pred, on=['stock_id', 'target_month'], how='left', suffixes=('', '_new'))
+    gap = float((j.score - j.score_new).abs().max())
+    if j.score_new.isna().any() or not np.array_equal(j.y.to_numpy(), j.y_new.to_numpy()) or gap > tol:
+        raise ValueError(f'saved_validation_predictions_differ:{gap}')
+    return {'max_gap_to_saved': gap}
 
 
 def test_inputs(folder: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -75,8 +111,7 @@ def test_inputs(folder: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
         p = pd.read_csv(folder / f"self_test_with_y_{s.replace('+', '_')}.csv", dtype={'stock_id': str})
         p, ics[s] = fp.self_test(p)          # 목표월 2022-01~2025-12, 정확히 48개월인지 검사
         preds[s] = p
-    final = preds[FINAL]
-    return pd.DataFrame(ics)[SETS], final[final.y.notna()][['stock_id', 'target_month', 'y', 'score']]
+    return pd.DataFrame(ics)[SETS], preds[FINAL][['stock_id', 'target_month', 'y', 'score']]   # y가 빈 행도(구성에 필요)
 
 
 def ic_tests(ics: pd.DataFrame) -> dict:
@@ -130,13 +165,14 @@ def analyse(root: Path, config: dict, vfolder: Path, tfolder: Path) -> dict:
     fcfg = fp.final_config(config)
     for k in ('mom', 'h3', 'h1'):
         fcfg['PATHS'][k] = (Path(config['DATA_PERIOD']['final_dir']) / Path(config['PATHS'][k]).name).as_posix()
-    vics, vpred = validation_inputs(vfolder)
+    vics, vpred, vrec = validation_inputs(vfolder, root, config)
+    vpred = vpred[vpred.eligible.eq(True)]      # 구성 대상 = 적격(테스트 예측과 같음)
     tics, tpred = test_inputs(tfolder)
     dev_panel = pd.read_parquet(root / config['PATHS']['panel'], columns=['stock_id', 'month', 'market_cap'])
     fin_panel = pd.read_parquet(root / fcfg['PATHS']['panel'], columns=['stock_id', 'month', 'market_cap'])
-    factors = va.factor_returns(root, fcfg)
+    factors = {m: va.factor_returns(root, fcfg, missing=m) for m in ('exclude', 'zero')}
     regimes = rate_regimes(tics.index.max())
-    res = {'inputs': {'validation': str(vfolder), 'test': str(tfolder)}}
+    res = {'inputs': {'validation': str(vfolder), 'test': str(tfolder)}, 'validation_prediction_check': vrec}
     for name, ics, pred, panel, (first, last) in (
             ('validation', vics, vpred, dev_panel, ('2001-01', '2021-11')),
             ('test', tics, tpred, fin_panel, ('2021-12', tics.index.max()))):
@@ -147,7 +183,9 @@ def analyse(root: Path, config: dict, vfolder: Path, tfolder: Path) -> dict:
         res[name] = {'months': [f.index.min(), f.index.max(), int(f.notna().sum())], 'ic': ic_tests(ics),
                      'yearly_final': yearly(f), 'worst_months': worst.round(4).to_dict(),
                      'rate_regimes': by_regime(f, regimes), 'portfolios': va.portfolios(pred, panel),
-                     'factor_alpha': va.factor_alpha(va.portfolio_series(pred, panel), factors),
+                     'factor_alpha': va.factor_alpha(va.portfolio_series(pred, panel), factors['exclude']),
+                     'factor_alpha_missing_as_zero': va.factor_alpha(va.portfolio_series(pred, panel, missing='zero'),
+                                                                     factors['zero']),
                      'h4': h4_test(root, cfg, first if name == 'validation' else '2021-12', last if name == 'validation'
                                    else (pd.Period(tics.index.max(), 'M') - 1).strftime('%Y-%m'))}
     va.SHORT_BAN = SHORT_BAN['validation']
@@ -178,7 +216,7 @@ def report(res: dict) -> str:
         L += ['', '### 연도별 평균 IC (최종 세트)', '', '| ' + ' | '.join(r['yearly_final']) + ' |',
               '|' + '---|' * len(r['yearly_final']), '| ' + ' | '.join(fmt(v, 3) for v in r['yearly_final'].values()) + ' |',
               '', '가장 낮은 달: ' + ', '.join(f'{k} {v:.3f}' for k, v in r['worst_months'].items()), '',
-              '### 금리 국면별 평균 IC (최종 세트, 목표월)', '', '| 국면 | 개월 | 평균 IC |', '|---|---|---|']
+              '### 금리 국면별 평균 IC (최종 세트, 목표월, 사후 구분)', '', '| 국면 | 개월 | 평균 IC |', '|---|---|---|']
         for k, x in r['rate_regimes'].items():
             L.append(f"| {k} | {x['months']} | {fmt(x['mean_ic'])} |")
         pf = r['portfolios']
@@ -191,14 +229,25 @@ def report(res: dict) -> str:
             L.append(f"| {w} | {x['decile_mean'][0]*100:.2f} | {x['decile_mean'][9]*100:.2f} | {x['long_short']['mean']*100:.2f} | "
                      f"{x['long_short']['t']:.2f} | {x['long_short']['sharpe_ann']:.2f} | {x['top_minus_market']['mean']*100:.2f} | "
                      f"{x['top_minus_market']['t']:.2f} | {sb['mean']*100:.2f} ({sb['T']}, {sb['t']:.2f}) |")
+        mi = pf['missing']
+        z = ', '.join(f"{w} {pf[w]['missing_as_zero']['long_short']['mean']*100:.2f}% (t {pf[w]['missing_as_zero']['long_short']['t']:.2f})"
+                      for w in ('EW', 'VW'))
+        L += ['', f"구성 {mi['formed_rows']:,}행(기준월 말 시가총액 있는 적격 종목, 다음 달 수익률을 보지 않고 확정) 중 다음 달 수익률 없음 "
+              f"{mi['missing_rows']}행·{mi['missing_months']}개월(상위 {mi['top_decile_missing']}, 하위 {mi['bottom_decile_missing']}, 한 분위의 최대 "
+              f"비중 동일 {mi['max_weight_ew']:.1%}·시총 {mi['max_weight_vw']:.1%}, 월·분위별은 run.json). 위 표는 관측된 수익률만의 조건부 성과. "
+              f"빈 수익률을 0으로 두면(민감도, 상장폐지 손실 처리 아님) 상위−하위 {z}."]
         fa = r['factor_alpha']
         L += ['', f"### 요인 알파 ({fa['months']}개월, 우리 자료로 만든 MKT·SMB·HML·UMD)", '',
               '| 포트폴리오 | 원 평균 % | 알파 % | 알파 t | R² |', '|---|---|---|---|---|']
         for k, nm in (('LS_EW', '상위−하위 동일'), ('LS_VW', '상위−하위 시총'), ('TOP_EW', '상위−시장 동일'), ('TOP_VW', '상위−시장 시총')):
             x = fa[k]
             L.append(f"| {nm} | {x['raw_mean']*100:.2f} | {x['alpha']*100:.2f} | {x['alpha_t']:.2f} | {x['r2']:.2f} |")
+        za = r['factor_alpha_missing_as_zero']
+        L += ['', '시장 요인은 무위험 수익률을 빼지 않은 코스피 수익률. 빈 수익률을 0으로 두면(포트폴리오·요인 모두) 알파: '
+              + ', '.join(f"{nm} {za[k]['alpha']*100:.2f}% (t {za[k]['alpha_t']:.2f})"
+                          for k, nm in (('LS_EW', '상위−하위 동일'), ('LS_VW', '상위−하위 시총')))]
         h = r['h4']
-        L += ['', f"### H4 직접 검정 (기준월 {h['range'][0]}~{h['range'][1]}, {h['months']}개월)", '',
+        L += ['', f"### H4 시계열 연관: 월별 모멘텀 IC와 EPU (Fama–MacBeth 아님, 기준월 {h['range'][0]}~{h['range'][1]}, {h['months']}개월)", '',
               f"- 모멘텀 월별 IC 평균 {fmt(h['mom_ic']['mean'])} (NW t {h['mom_ic']['t']:.2f})",
               f"- 모멘텀 IC를 EPU(표준화)에 회귀: 계수 {fmt(h['ic_on_epu']['coef_per_1sd_epu'])} (NW t {h['ic_on_epu']['t']:.2f}, "
               f"p {h['ic_on_epu']['p']:.3f})",

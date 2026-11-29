@@ -228,52 +228,56 @@ def select_annual(panel: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def dividend_known_month(D: pd.DataFrame, reports: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
-    """D(월 × 종목 배당 금액)의 칸마다 그 배당 금액을 알 수 있는 첫 기준월(Period 서수).
-
-    규칙(2026-11-29 사용자 결정, 검토 2-③·재검토): 배당 금액은 정기보고서(분기·반기·사업)의 '배당에 관한 사항'에 실린다
-    (표본 원문 확인: 분기 7/8, 반기 8/8, 사업 8/8에 주당 현금배당금). 그래서 m월에 생긴 배당은 보고 기간 끝이 m월 이후인
-    정기보고서 중 가장 먼저 공시된 것의 공시월(DART 접수일, P4)부터 안다고 본다. 그런 보고서가 없거나 날짜가 없으면 쓰지
-    않는다(추정 안 함, 무한대). 결산월·중간배당을 가리지 않으므로 미래 보고서의 결산월로 과거 배당을 가르는 일이 없다.
-    t월 피처는 공시월 ≤ t인 배당만 쓰므로 t 뒤에 공시된 보고서를 넣거나 빼도 t월 값이 같다(known_rolling_sum).
-    이사회 배당결정 공시(보통 더 이름)는 받지 않아, 실제보다 늦게 쓰는 쪽이다."""
-    months = pd.PeriodIndex(D.index, freq='M').asi8
-    arr = np.full(D.shape, np.inf)
-    r = reports[reports.stock_code.isin(set(D.columns)) & reports.month.notna()]
-    found = 0
-    for j, s in enumerate(D.columns):
-        g = r[r.stock_code.eq(s)]
-        if g.empty:
-            continue
-        sm = pd.PeriodIndex(g.month, freq='M').asi8
-        av = np.array([float(pd.Period(a, 'M').ordinal) if isinstance(a, str) and a else np.inf for a in g.available_month])
-        order = np.argsort(sm)
-        sm, av = sm[order], av[order]
-        suffix = np.minimum.accumulate(av[::-1])[::-1]       # 보고 기간 끝 ≥ m인 보고서 중 가장 이른 공시월
-        pos = np.searchsorted(sm, months, side='left')
-        ok = pos < len(sm)
-        arr[ok, j] = suffix[pos[ok]]
-        found += int(np.isfinite(arr[:, j]).sum())
-    known = pd.DataFrame(arr, index=D.index, columns=D.columns)
-    return known, {'cells_with_known_report': found, 'cells_total': int(arr.size)}
+def dividend_contribution(total_ret: pd.DataFrame, price_ret: pd.DataFrame, cap: pd.DataFrame) -> pd.DataFrame:
+    """월 배당 기여분(월 × 종목) = (배당 포함 수익률 − 주가 수익률) × 전월 말 시가총액(2026-11-29 수정).
+    실제 현금배당액이 아니라 수익률 차이로 추정한 대리값이다. 교수님 수익률의 산식은 미확인이고, 배당락일 재투자 방식이면
+    현금배당 × (월말 가격 ÷ 배당락일 가격)이 된다. 음수·작은 차이도 그대로 둔다(0으로 바꾸지 않음)."""
+    return (total_ret - price_ret) * cap.shift(1)
 
 
-def known_rolling_sum(D: pd.DataFrame, known: pd.DataFrame, window: int = 12) -> pd.DataFrame:
-    """기준월 t: 최근 window개월 동안 알려진(공시월이 t−window+1~t인) 배당의 합(2026-11-29).
-    배당이 생긴 달이 아니라 알려진 달로 창을 잡는다: 12월 결산 배당은 다음 해 사업보고서 공시월(보통 3월)부터 12개월 동안
-    들어가 언제나 직전 1년치 배당이 하나 들어간다(생긴 달 기준이면 12~2월에 작년 배당은 창을 벗어나고 올해 배당은 아직
-    몰라 대부분 0이 됨). t까지 알려진 것만 쓰므로 t 뒤 공시를 넣거나 빼도 값이 같다. 자료 범위 조건은 예전과 같다:
-    t−window+1~t의 월 배당 값(D)이 모두 있어야 계산."""
-    t = np.repeat(pd.PeriodIndex(D.index, freq='M').asi8.astype(float)[:, None], D.shape[1], axis=1)
-    total = pd.DataFrame(0.0, index=D.index, columns=D.columns)
-    count = pd.DataFrame(0, index=D.index, columns=D.columns)
-    for k in range(window):
-        count += D.shift(k).notna().astype(int)
-    for k in range(3 * window):       # 알려지기까지 오래 걸린 배당도(보고서 지연) 창 안에 알려졌으면 포함
-        Dk, Kk = D.shift(k), known.shift(k).to_numpy()
-        inside = (Kk <= t) & (Kk > t - window)
-        total += Dk.where(inside, 0.0).fillna(0.0)
-    return total.where(count.eq(window))
+def latest_report_end(months, stocks, reports: pd.DataFrame) -> pd.DataFrame:
+    """기준월 t(행) × 종목: t월까지 공시된 정기보고서(분기·반기·사업) 중 가장 최근 보고 기간 끝 달 E(Period 서수, 없으면 결측).
+    배당이 있었는지와 무관하게 E가 갱신된다(무배당 보고서 포함). 공시월(DART 접수일, P4)이 없는 보고서는 쓰지 않는다.
+    가정(미검증): E의 보고서가 공시됐으면 E까지의 배당 기여분을 안다고 본다. 배당액이 실제로 그 보고서에 있는지는
+    2022~2025 표본에서만 대조했고(outputs/run_id/DIVIDEND_CHECK), 학습 기간과 정정 전후 값은 확인하지 못했다."""
+    t = pd.PeriodIndex(months, freq='M').asi8
+    out = np.full((len(t), len(stocks)), np.nan)
+    r = reports[reports.stock_code.isin(set(stocks)) & reports.month.notna() & reports.available_month.notna()]
+    col = {s: j for j, s in enumerate(stocks)}
+    for s, g in r.groupby('stock_code'):
+        end = pd.PeriodIndex(g.month, freq='M').asi8
+        av = pd.PeriodIndex(g.available_month, freq='M').asi8
+        order = np.argsort(av, kind='stable')
+        best = np.maximum.accumulate(end[order])
+        n = np.searchsorted(av[order], t, side='right')        # 공시월 ≤ t인 보고서 수
+        out[n > 0, col[s]] = best[n[n > 0] - 1]
+    return pd.DataFrame(out, index=pd.Index(months, name='month'), columns=stocks)
+
+
+def dividend_sum_to_report(D: pd.DataFrame, E: pd.DataFrame, last_days: pd.Series) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(E까지 연속 12개월(E−11~E) 배당 기여분 합, 값이 없는 이유). 12개월 중 하나라도 D가 없으면 결측(0으로 보지 않음).
+    E가 없으면 결측, t월 마지막 거래일이 E + 18개월 말을 지나면 만료(재무 피처와 같은 P3 — 오래된 값을 쓰지 않으려는 규칙).
+    공시월이 아니라 보고 기간으로 창을 잡아, 공시가 3월·4월로 옮겨도 같은 12개월을 한 번만 더한다."""
+    S = sum(D.shift(k) for k in range(12)).to_numpy()           # 달마다 그 달까지 12개월 합(하나라도 없으면 NaN)
+    t = pd.PeriodIndex(D.index, freq='M')
+    pos = {o: i for i, o in enumerate(t.asi8)}
+    last = {str(k): v for k, v in last_days.items()}
+    day = [last.get(m, pd.Period(m, 'M').to_timestamp(how='end')) for m in D.index]
+    out = np.full(D.shape, np.nan)
+    why = np.full(D.shape, None, dtype=object)
+    for i in range(len(t)):
+        e = E.to_numpy()[i]
+        for o in np.unique(e[~np.isnan(e)]):
+            hit = e == o
+            if day[i] > (pd.Period(ordinal=int(o), freq='M') + 18).to_timestamp(how='end').normalize():
+                why[i, hit] = 'report_expired_18m'
+            elif int(o) in pos:
+                out[i, hit] = S[pos[int(o)], hit]
+        why[i, np.isnan(e)] = 'no_public_periodic_report'
+    blank = np.isnan(out) & pd.isna(why)
+    why[blank] = 'dividend_window_missing'
+    wrap = lambda a: pd.DataFrame(a, index=D.index, columns=D.columns)
+    return wrap(out), wrap(why)
 
 
 def annual_flows(root: Path, cfg: dict, *, include_test: bool = False) -> pd.DataFrame:
@@ -466,20 +470,21 @@ def build_base(root: Path, config: dict, *, statements: pd.DataFrame | None = No
     feats['beta'] = weekly_beta(daily, mkt, months)
     del daily
 
-    # 배당수익률(C-4): 월 배당수익 = (1+배당 포함 수익률)/(1+주가수익률) − 1, × 전월 말 시가총액, 최근 12개월 합 / t월 말 시가총액
-    # 배당 포함 수익률 = 교수님 CSV 수익률(2026-11-28 결정 F). 이전엔 DataGuide 수정주가수익률(현금배당포함) — 두 값은
-    # 2000~2021 18만 행의 95%가 0.0001 미만 차이로 같은 수익률(DataGuide는 소수 넷째 자리 반올림). 주어진 기준 자료라
-    # DataGuide 정정 가능성이 없고 2026 실행에 DataGuide 수익률 파일이 필요 없다. 12월 배당이 금액 확정(다음 해 2~3월) 전에
-    # 들어 있는 것은 교수님 수익률 그대로 쓰기로 함(결정 G). 단 배당수익률은 수익률에서 배당 금액을 뽑아 만드는 피처라
-    # 배당은 그 달 이후 처음 공시된 정기보고서의 공시월부터만 넣는다(2026-11-29 결정, 검토 2-③, dividend_known_month).
+    # 추정 배당 기여분 ÷ 시가총액(dy, 2026-11-29 정의 수정). 실제 현금배당수익률이 아닌 대리변수다.
+    # 배당 포함 수익률 = 교수님 CSV 수익률(2026-11-28 결정 F), 주가 수익률 = marcap 일수익률의 월 누적. 12월 배당이 금액 확정 전에
+    # 교수님 수익률에 들어 있는 것은 그대로 쓴다(결정 G). 기여분은 t월까지 공시된 가장 최근 보고 기간 끝 E까지의 12개월만 더한다.
     stmts = statements if statements is not None else annual_statements(root, include_test=include_test)
-    tot = p['return']
-    div_ret = (1 + tot.reindex(dmi.index)) / (1 + dmi.r_px) - 1
-    capw = _wide(p.market_cap.where(p.market_cap.gt(0)), all_months)
-    D = _wide(div_ret, all_months) * capw.shift(1)
+    capw = _wide(p.market_cap.where(p.market_cap.gt(0) & np.isfinite(p.market_cap)), all_months)
+    D = dividend_contribution(_wide(p['return'].reindex(dmi.index), all_months).reindex(columns=capw.columns),
+                              _wide(dmi.r_px, all_months).reindex(columns=capw.columns), capw)
     reports = stmts.attrs.get('periodic_reports', pd.DataFrame(columns=['stock_code', 'month', 'available_month']))
-    known, dividend_record = dividend_known_month(D, reports)
-    feats['dy'] = _long(known_rolling_sum(D, known) / capw, 'dy')
+    E = latest_report_end(D.index, D.columns, reports)
+    dsum, dy_why = dividend_sum_to_report(D, E, last_days)
+    feats['dy'] = _long(dsum / capw, 'dy')
+    dy_why = dy_why.where(dsum.isna() | capw.notna(), 'no_market_cap')
+    dividend_record = {'definition': 'sum((return - price_return) * lagged cap over 12 months to latest public report end) / cap',
+                       'reports': int(len(reports)), 'reason_counts_all_cells': {str(k): int(v) for k, v in
+                                                                                 dy_why.stack().value_counts().items()}}
 
     # 재무(ROA, E/P)
     fin, fin_record = financial_flags(root, cfg, include_test=include_test)
@@ -510,14 +515,15 @@ def build_base(root: Path, config: dict, *, statements: pd.DataFrame | None = No
     m['breadth'] = e['return'].gt(0).groupby(e.month).mean().reindex(months)
     out = out.merge(m.rename_axis('base_month').reset_index(), on='base_month', how='left')
 
-    out = add_reasons(out, dm, acc, equity)
+    out = add_reasons(out, dm, acc, equity, _long(dy_why, 'dy_why'))
     record = {'rows': int(len(out)), 'base_months': [first, last], 'stocks': int(out.stock_id.nunique()),
               'checks': checks(out, dm, mkt, lvl, ret, acc, stmts), 'industry': fin_record, 'dividends': dividend_record,
               'inputs_sha256': input_hashes(root, config, include_test=include_test)}
     return out.sort_values(['stock_id', 'base_month']).reset_index(drop=True), record
 
 
-def add_reasons(out: pd.DataFrame, dm: pd.DataFrame, acc: pd.DataFrame, equity: pd.Series | None = None) -> pd.DataFrame:
+def add_reasons(out: pd.DataFrame, dm: pd.DataFrame, acc: pd.DataFrame, equity: pd.Series | None = None,
+                dy_why: pd.Series | None = None) -> pd.DataFrame:
     """값이 없을 때 이유(간단 분류). 연도별 가용률은 base_analysis에서 본다."""
     keys = pd.MultiIndex.from_frame(out[['stock_id', 'base_month']])
     eq = (equity.reindex(keys) if equity is not None else pd.Series(np.nan, index=keys)).to_numpy()
@@ -532,6 +538,8 @@ def add_reasons(out: pd.DataFrame, dm: pd.DataFrame, acc: pd.DataFrame, equity: 
     for name in FEATURES:
         r = np.full(len(out), None, dtype=object)
         miss = out[name].isna().to_numpy()
+        if name == 'dy' and dy_why is not None:
+            r = np.where(miss, dy_why.rename_axis(['stock_id', 'base_month']).reindex(keys).to_numpy(), None)
         if name in DAILY_FEATURES:
             r[miss & pd.isna(td)] = 'no_marcap_rows'
             r[miss & (td == 0)] = 'no_trading_day'

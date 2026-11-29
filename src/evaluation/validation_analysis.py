@@ -9,7 +9,9 @@
 - 모델 비교: 월별 IC 차이의 NW t = Diebold-Mariano 검정(손실 = −IC).
 - 가설 기여(H1·H3·H4): 세트 차이 월별 IC의 NW t, 모델마다 3개를 Holm 보정.
 - 다중 검정: 시험한 설정 전체 중 최고를 고른 것 → Harvey·Liu·Zhu(2016) t > 3 기준 표시.
-- 포트폴리오: 매달 예측 순위 10분위, 다음 달 수익률 동일·시가총액(기준월 말) 가중. 상위−하위, 상위 − 시장.
+- 포트폴리오: 기준월 말 시가총액이 있는 종목으로 예측 순위 10분위와 비중을 먼저 정하고(2026-11-29 수정), 다음 달 수익률을 동일·
+  시가총액 가중. 상위−하위, 상위 − 시장. 이 파일의 main은 정답 있는 행만 저장된 main_v3 예측을 읽으므로(당시 기록) 구성에 정답
+  없는 종목이 빠져 있다. 최종 결과는 final_analysis를 쓴다(빠진 행을 저장 모델로 예측해 넣음).
 - H4: 월별 모멘텀 기울기(순위 IC, 단면 z 회귀 계수)를 EPU(t)에 시계열 회귀(Cooper·Gutierrez·Hameed 2004 시장 국면 방식).
 """
 from __future__ import annotations
@@ -90,30 +92,71 @@ def model_tests(ics: dict, linear: pd.Series) -> dict:
     return out
 
 
-def portfolios(pred: pd.DataFrame, panel: pd.DataFrame) -> dict:
+def form_portfolios(pred: pd.DataFrame, panel: pd.DataFrame) -> pd.DataFrame:
+    """구성 확정(2026-11-29 수정): 기준월 말 시가총액이 양수·유한인 종목만으로 10분위와 최초 비중을 정한다. 다음 달 수익률(y)은
+    보지 않는다(이전에는 y가 없는 종목을 먼저 빼고 나눠, 미래 수익률의 관측 여부가 구성에 들어감).
+    pred에는 y가 빈 예측 행도 있어야 한다. 예측 대상·IC 표본은 바꾸지 않는다."""
     cap = panel[["stock_id", "month", "market_cap"]].copy()
     cap["target_month"] = (pd.PeriodIndex(cap.month, freq="M") + 1).astype(str)
-    d = pred.merge(cap[["stock_id", "target_month", "market_cap"]], on=["stock_id", "target_month"], how="left")
+    d = pred.merge(cap[["stock_id", "target_month", "market_cap"]], on=["stock_id", "target_month"], how="left",
+                   validate="one_to_one")
+    d = d[d.market_cap.gt(0) & np.isfinite(d.market_cap)].sort_values(["target_month", "stock_id"]).reset_index(drop=True)
     d["decile"] = d.groupby("target_month").score.transform(lambda s: np.floor(10 * (s.rank(method="first") - 1) / len(s))).astype(int)
-    d["w"] = d.market_cap.where(d.market_cap > 0)
-    ew = d.groupby(["target_month", "decile"]).y.mean().unstack()
-    vw = d.dropna(subset=["w"]).groupby(["target_month", "decile"]).apply(lambda g: np.average(g.y, weights=g.w), include_groups=False).unstack()
-    mkt_ew = d.groupby("target_month").y.mean()
-    mkt_vw = d.dropna(subset=["w"]).groupby("target_month").apply(lambda g: np.average(g.y, weights=g.w), include_groups=False)
-    top = d[d.decile.eq(9)].groupby("target_month").stock_id.apply(set)
+    g = d.groupby(["target_month", "decile"])
+    d["w_ew"] = 1.0 / g.score.transform("size")
+    d["w_vw"] = d.market_cap / g.market_cap.transform("sum")
+    return d
+
+
+def decile_returns(formed: pd.DataFrame, weight: str, *, missing: str = "exclude") -> tuple[pd.DataFrame, pd.Series]:
+    """(목표월 × 분위 수익률, 목표월 시장 수익률 = 구성 전체). weight = 'EW'·'VW'(비중은 구성 때의 시가총액).
+    missing = 'exclude': 관측된 수익률만의 조건부 성과(빠진 만큼 남은 비중이 커짐) / 'zero': 빈 수익률을 0으로 둔 민감도
+    (상장폐지 손실 처리나 보수적 하한이 아님)."""
+    d = formed.assign(y=formed.y.fillna(0.0)) if missing == "zero" else formed[formed.y.notna()]
+    w = d.market_cap if weight == "VW" else pd.Series(1.0, index=d.index)
+    d = d.assign(_w=w, _wy=w * d.y)
+
+    def mean(keys):
+        g = d.groupby(keys)
+        return g._wy.sum() / g._w.sum()
+
+    return mean(["target_month", "decile"]).unstack(), mean("target_month")
+
+
+def missing_weights(formed: pd.DataFrame) -> dict:
+    """다음 달 수익률이 없는 구성 종목: 월·분위별 수와 구성 때의 비중(동일·시가총액)."""
+    m = formed.assign(miss=formed.y.isna())
+    g = m[m.miss].groupby(["target_month", "decile"]).agg(stocks=("stock_id", "size"), weight_ew=("w_ew", "sum"),
+                                                          weight_vw=("w_vw", "sum")).reset_index()
+    return {"formed_rows": int(len(m)), "missing_rows": int(m.miss.sum()),
+            "missing_months": int(m[m.miss].target_month.nunique()), "top_decile_missing": int((m.miss & m.decile.eq(9)).sum()),
+            "bottom_decile_missing": int((m.miss & m.decile.eq(0)).sum()),
+            "max_weight_ew": float(g.weight_ew.max()) if len(g) else 0.0, "max_weight_vw": float(g.weight_vw.max()) if len(g) else 0.0,
+            "by_month_decile": g.to_dict("records")}
+
+
+def portfolios(pred: pd.DataFrame, panel: pd.DataFrame) -> dict:
+    formed = form_portfolios(pred, panel)
+    top = formed[formed.decile.eq(9)].groupby("target_month").stock_id.apply(set)
     turnover = [1 - len(a & b) / len(b) for a, b in zip(top.iloc[:-1], top.iloc[1:])]
-    out = {"turnover_top_decile": float(np.mean(turnover)), "n_months": int(ew.shape[0])}
-    ban = (ew.index >= SHORT_BAN[0]) & (ew.index <= SHORT_BAN[1])
-    for w, tab, mkt in (("EW", ew, mkt_ew), ("VW", vw, mkt_vw)):
+    out = {"turnover_top_decile": float(np.mean(turnover)), "n_months": int(formed.target_month.nunique()),
+           "missing": missing_weights(formed)}
+    for w in ("EW", "VW"):
+        tab, mkt = decile_returns(formed, w)
+        ban = (tab.index >= SHORT_BAN[0]) & (tab.index <= SHORT_BAN[1])
         ls = tab[9] - tab[0]
         lo = tab[9] - mkt.reindex(tab.index)
+        ztab, zmkt = decile_returns(formed, w, missing="zero")
+        zls = ztab[9] - ztab[0]
         out[w] = {"decile_mean": {int(k): float(v) for k, v in tab.mean().items()},
                   "long_short": {**nw(ls), "sharpe_ann": float(ls.mean() / ls.std(ddof=1) * math.sqrt(12))},
                   "top_minus_market": {**nw(lo), "sharpe_ann": float(lo.mean() / lo.std(ddof=1) * math.sqrt(12))},
                   "bottom_minus_market": nw(tab[0] - mkt.reindex(tab.index)),
                   "monotonic_rank_corr": float(stats.spearmanr(range(10), tab.mean().to_numpy())[0]),
                   "short_ban": {"months": int(ban.sum()), "long_short": nw(ls[ban]), "top_minus_market": nw(lo[ban])},
-                  "outside_ban": {"long_short": nw(ls[~ban]), "top_minus_market": nw(lo[~ban])}}
+                  "outside_ban": {"long_short": nw(ls[~ban]), "top_minus_market": nw(lo[~ban])},
+                  "missing_as_zero": {"long_short": {**nw(zls), "sharpe_ann": float(zls.mean() / zls.std(ddof=1) * math.sqrt(12))},
+                                      "top_minus_market": nw(ztab[9] - zmkt.reindex(ztab.index))}}
     return out
 
 
@@ -168,22 +211,34 @@ def ols_nw(y: np.ndarray, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return b, b / np.sqrt(np.diag(Q @ S @ Q / T))
 
 
-def factor_returns(root: Path, config: dict) -> pd.DataFrame:
-    """한국 요인 월 수익률(목표월 기준, 우리 자료로 만듦 — 관례값 표시).
-    매달 적격 종목을 시가총액 중앙값(규모)과 B/M·모멘텀 30/70% 분위로 2×3칸으로 나누고, 칸마다 다음 달 수익률을 기준월 말
-    시가총액으로 가중 평균(Fama·French 1993·2015 방식). 나누는 기준 종목 = KOSPI 적격 종목 전체(문헌은 대형 거래소 기준).
-    SMB = 규모·B/M 칸의 소형 평균 − 대형 평균, HML = (소형 고 + 대형 고)/2 − (소형 저 + 대형 저)/2, UMD는 모멘텀으로 같은 식.
-    MKT = 코스피 지수 월 수익률(무위험 수익률 자료가 없어 차감하지 않음)."""
+def factor_returns(root: Path, config: dict, *, missing: str = "exclude") -> pd.DataFrame:
+    """한국 요인 월 수익률(목표월 기준, 우리 자료로 만듦 — 관례값 표시). 규칙은 factor_table."""
     from src.features.base import kospi_monthly
     P = config["PATHS"]
     c = pd.read_parquet(root / P["h1_components"], columns=["stock_id", "base_month", "eligible", "bm", "bm_available",
                                                              "mom", "mom_available"])
     p = pd.read_parquet(root / P["panel"], columns=["stock_id", "month", "return", "market_cap"])
+    f = factor_table(c, p, missing=missing)
+    lvl = kospi_monthly(root, config["BASE_FEATURES"])
+    f["MKT"] = (lvl / lvl.shift(1) - 1).reindex(f.index)
+    f.index.name = "target_month"
+    return f[["MKT", "SMB", "HML", "UMD"]]
+
+
+def factor_table(c: pd.DataFrame, p: pd.DataFrame, *, missing: str = "exclude") -> pd.DataFrame:
+    """SMB·HML·UMD(목표월 색인). 매달 적격·기준월 말 시가총액 양수 종목을 시가총액 중앙값(규모)과 B/M·모멘텀 30/70% 분위로
+    2×3칸으로 나누고, 칸마다 다음 달 수익률을 기준월 말 시가총액으로 가중 평균(Fama·French 1993·2015 방식). 나누는 기준 종목 =
+    KOSPI 적격 종목 전체(문헌은 대형 거래소 기준). SMB = 규모·B/M 칸의 소형 평균 − 대형 평균, HML = (소형 고 + 대형 고)/2 −
+    (소형 저 + 대형 저)/2, UMD는 모멘텀으로 같은 식. 시장 요인 MKT = 코스피 지수 월 수익률(무위험 수익률을 빼지 않아 표준
+    Fama·French 시장 초과수익률이 아님).
+    2026-11-29 수정: 다음 달 수익률을 보지 않고 먼저 나눈다(이전에는 수익률이 없는 종목을 빼고 나눔).
+    missing: 'exclude' = 관측된 수익률만, 'zero' = 빈 수익률 0(민감도). 그 달 전체 수익률이 없는 달(자료 끝)은 요인이 없다."""
     nxt = p[["stock_id", "month", "return"]].assign(base_month=(pd.PeriodIndex(p.month, freq="M") - 1).astype(str))
     d = c[c.eligible.eq(True)].merge(p[["stock_id", "month", "market_cap"]].rename(columns={"month": "base_month"}),
-                                     on=["stock_id", "base_month"]).merge(nxt[["stock_id", "base_month", "return"]],
-                                                                          on=["stock_id", "base_month"])
-    d = d[d.market_cap.gt(0) & d["return"].notna()]
+                                     on=["stock_id", "base_month"])
+    d = d[d.market_cap.gt(0) & np.isfinite(d.market_cap)]
+    d = d.merge(nxt[["stock_id", "base_month", "return"]], on=["stock_id", "base_month"], how="left")
+    d = d[d.groupby("base_month")["return"].transform("count").gt(0)]
 
     def sort2x3(col, ok):
         x = d[ok].copy()
@@ -191,9 +246,9 @@ def factor_returns(root: Path, config: dict) -> pd.DataFrame:
         lo = x.groupby("base_month")[col].transform(lambda s: s.quantile(0.3))
         hi = x.groupby("base_month")[col].transform(lambda s: s.quantile(0.7))
         x["g"] = np.where(x[col] <= lo, "L", np.where(x[col] >= hi, "H", "M"))
-        r = x.groupby(["base_month", "big", "g"]).apply(lambda g: np.average(g["return"], weights=g.market_cap),
-                                                         include_groups=False).unstack(["big", "g"])
-        return r
+        x = x.assign(**{"return": x["return"].fillna(0.0)}) if missing == "zero" else x[x["return"].notna()]
+        return x.groupby(["base_month", "big", "g"]).apply(lambda g: np.average(g["return"], weights=g.market_cap),
+                                                           include_groups=False).unstack(["big", "g"])
 
     v = sort2x3("bm", d.bm_available.eq(True) & d.bm.gt(0))
     m = sort2x3("mom", d.mom_available.eq(True))
@@ -202,23 +257,14 @@ def factor_returns(root: Path, config: dict) -> pd.DataFrame:
         "HML": (v[(False, "H")] + v[(True, "H")]) / 2 - (v[(False, "L")] + v[(True, "L")]) / 2,
         "UMD": (m[(False, "H")] + m[(True, "H")]) / 2 - (m[(False, "L")] + m[(True, "L")]) / 2})
     f.index = (pd.PeriodIndex(f.index, freq="M") + 1).astype(str)
-    lvl = kospi_monthly(root, config["BASE_FEATURES"])
-    f["MKT"] = (lvl / lvl.shift(1) - 1).reindex(f.index)
     f.index.name = "target_month"
-    return f[["MKT", "SMB", "HML", "UMD"]]
+    return f
 
 
-def portfolio_series(pred: pd.DataFrame, panel: pd.DataFrame) -> pd.DataFrame:
-    """월별 상위−하위·상위−시장(동일·시가총액 가중). portfolios와 같은 10분위·가중."""
-    cap = panel[["stock_id", "month", "market_cap"]].copy()
-    cap["target_month"] = (pd.PeriodIndex(cap.month, freq="M") + 1).astype(str)
-    d = pred.merge(cap[["stock_id", "target_month", "market_cap"]], on=["stock_id", "target_month"], how="left")
-    d["decile"] = d.groupby("target_month").score.transform(lambda s: np.floor(10 * (s.rank(method="first") - 1) / len(s))).astype(int)
-    w = d.dropna(subset=["market_cap"]).query("market_cap > 0")
-    ew = d.groupby(["target_month", "decile"]).y.mean().unstack()
-    vw = w.groupby(["target_month", "decile"]).apply(lambda g: np.average(g.y, weights=g.market_cap), include_groups=False).unstack()
-    mkt_ew = d.groupby("target_month").y.mean()
-    mkt_vw = w.groupby("target_month").apply(lambda g: np.average(g.y, weights=g.market_cap), include_groups=False)
+def portfolio_series(pred: pd.DataFrame, panel: pd.DataFrame, *, missing: str = "exclude") -> pd.DataFrame:
+    """월별 상위−하위·상위−시장(동일·시가총액 가중). portfolios와 같은 구성."""
+    formed = form_portfolios(pred, panel)
+    (ew, mkt_ew), (vw, mkt_vw) = (decile_returns(formed, w, missing=missing) for w in ("EW", "VW"))
     return pd.DataFrame({"LS_EW": ew[9] - ew[0], "LS_VW": vw[9] - vw[0],
                          "TOP_EW": ew[9] - mkt_ew, "TOP_VW": vw[9] - mkt_vw})
 

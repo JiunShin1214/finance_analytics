@@ -103,7 +103,8 @@ def correlations(d: pd.DataFrame) -> pd.DataFrame:
 
 
 def dividend_check(root: Path, d_all: pd.DataFrame, panel: pd.DataFrame) -> dict:
-    """C-4 계산 방식 재현: 12월 dy × 12월 말 시가총액(= 그 해 배당액 추정) vs DataGuide 현금배당액(보통주), 12월 결산, 2011~2020."""
+    """추정 배당 기여분 대조: 다음 해 4월 dy × 4월 말 시가총액(사업보고서가 공시된 뒤라 12월까지 12개월 합) vs DataGuide
+    현금배당액(보통주), 12월 결산, 2011~2020 사업연도(2026-11-29: 새 dy 정의에 맞춰 12월 → 다음 해 4월)."""
     path = root / EXTERNAL / '2009_2021_개별_feature.xlsx'
     fmp = root / EXTERNAL / '2009_2021_연결.xlsx'
     guard_development(path)
@@ -111,11 +112,11 @@ def dividend_check(root: Path, d_all: pd.DataFrame, panel: pd.DataFrame) -> dict
     fm, _ = read_sheet(fmp, {'CP10002200': 'fm'})
     dg = dg[dg.quarter.eq('결산')].merge(fm[fm.quarter.eq('결산')][['code', 'fy', 'fm']], on=['code', 'fy'], how='left')
     dg = dg[dg.fm.astype(str).str.replace('.0', '', regex=False).eq('12') & dg['div'].notna()]
-    dg = dg.assign(stock_id=dg.code.str[1:], base_month=dg.fy.astype(str) + '-12')
+    dg = dg.assign(stock_id=dg.code.str[1:], base_month=(dg.fy.astype(int) + 1).astype(str) + '-04')
     cap = panel.rename(columns={'month': 'base_month'})[['stock_id', 'base_month', 'market_cap']]
-    x = d_all[d_all.base_month.str.endswith('-12') & d_all.eligible.eq(True)][['stock_id', 'base_month', 'dy']]
+    x = d_all[d_all.base_month.str.endswith('-04') & d_all.eligible.eq(True)][['stock_id', 'base_month', 'dy']]
     x = x.merge(cap, on=['stock_id', 'base_month']).merge(dg[['stock_id', 'base_month', 'div']], on=['stock_id', 'base_month'])
-    x = x[x.base_month.between('2011-12', '2020-12') & x.dy.notna()]
+    x = x[x.base_month.between('2012-04', '2021-04') & x.dy.notna()]
     x['impl'] = x.dy * x.market_cap
     pos = x[x['div'] > 0]
     ratio = pos.impl / pos['div']
