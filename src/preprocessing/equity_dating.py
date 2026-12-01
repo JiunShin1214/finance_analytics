@@ -1,4 +1,9 @@
 """Stage 5, public dates and checks for the DataGuide values (former dataguide_equity.py, minus the workbook reading).
+
+2026-11-30 (professor: figures corrected later are not a leak; user decision): the amounts are DataGuide's and each is
+used from the first DART receipt of its report. Amounts are no longer compared with the DART originals, corrections
+start no second version, and no original is opened. DART extractions are read only to tell which report or balance
+sheet a DataGuide row is (attach_receipts, override criteria) and whether a K-GAAP report held consolidated statements.
 """
 from __future__ import annotations
 
@@ -7,8 +12,6 @@ import csv
 import hashlib
 import json
 import re
-import zipfile
-import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 import numpy as np
@@ -16,17 +19,13 @@ import pandas as pd
 
 from src.preprocessing.dataguide_extract import (
     NO_VALUE, RAW, SOURCES, TIERS, combine, data_sheet, read_sheet, sha256)
-from src.preprocessing.dart_extract import (
-    _decode_document, DART_FILINGS, DART_FACTS, load_common_dart, public_filings, decisions_from_facts)
+from src.preprocessing.dart_extract import DART_FILINGS, DART_FACTS, load_common_dart, public_filings
 
 
 OUTPUT = Path("outputs/run_id/DATAGUIDE_EQUITY")
 
 
-PANEL_NAMES = (Path("data/raw/warmup_2000__company_name.csv"), Path("data/raw/train_2001_2021__company_name.csv"))
-
-
-MARCAP = Path("data/raw/marcap")
+# 교수님 CSV 종목·marcap 경로는 src.periods가 기간에 맞춰 정한다(panel_csv, marcap_paths).
 
 
 OVERRIDES = Path("config/dataguide_overrides.json")
@@ -343,140 +342,17 @@ def identity_gap_ratio(panel: pd.DataFrame) -> pd.Series:
     return pd.Series(out, index=panel.index, dtype=float)
 
 
-def _original_text(root: Path, raw_path: str) -> str:
-    from src.preprocessing.dart_extract import _decode_document
-    with zipfile.ZipFile(root / raw_path) as archive:
-        return " ".join(_decode_document(archive.read(n))[0] for n in archive.namelist() if n.lower().endswith(".xml"))
+def dated_values(panel: pd.DataFrame) -> pd.DataFrame:
+    """One row per company period: the DataGuide value, used from its first DART receipt (2026-11-30).
 
-
-def _printed(value: float, text: str) -> bool:
-    """The amount printed in won, thousands or millions, as a whole number (not part of a longer one)."""
-    for unit in (1, 1000, 1_000_000):
-        n = round(abs(value) / unit)
-        if n >= 10000 and re.search(r"(?<![\d,.])" + re.escape(f"{n:,}") + r"(?![\d,])", text):
-            return True
-    return False
-
-
-def resolve_differences(panel: pd.DataFrame, root: Path, raw_paths: dict[str, str]) -> pd.Series:
-    """B4 (user decisions 2026-11-04) for values whose DART first-day decision differs for no known reason (unexplained).
-
-    DART-side reading slips keep the DataGuide value: the DART amount equals the DataGuide value of another period of
-    the same company (a comparative column), or equals the DataGuide value once multiplied or divided by 10^3 or 10^6
-    (a unit read wrongly). Otherwise both sides are different statements; DataGuide often holds a later restated
-    figure, so the DART first-day value (what was public then) is used, unless the DataGuide amount is printed in that
-    original too. Rounding needs no rule here: same_amount already compares in the coarser printing unit.
+    Rows without a receipt, without a value or with an exclude_reason are not used.
     """
-    by_code = panel.groupby("stock_code")
-    out = pd.Series(None, index=panel.index, dtype=object)
-    for i, r in panel[panel.dart_compare.eq("unexplained")].iterrows():
-        other = by_code.get_group(r.stock_code)
-        if any(same_amount(v, r.dart_equity) for v in other.loc[other.month.ne(r.month), "equity"]):
-            out[i] = "keep_dataguide:dart_read_other_period"
-        elif any(same_amount(r.equity, r.dart_equity * k) for k in (1e3, 1e6, 1e-3, 1e-6)):
-            out[i] = "keep_dataguide:dart_unit_slip"
-        else:
-            # 2026-11-26: 원문을 지운 공시(11-04 정리, 근거 원문만 보존)는 인쇄 여부를 확인할 수 없다. 확인할 수 없으면
-            # DART 값으로 바꾸지 않고 DataGuide 값을 쓴다(원문 대조가 없는 기간과 같은 처리). 표시해서 개수를 센다.
-            paths = [raw_paths[x] for x in r.same_day_receipts.split(";") if raw_paths.get(x)]
-            have = [p for p in paths if (root / p).is_file()]
-            if any(_printed(r.equity, _original_text(root, p)) for p in have):
-                out[i] = "keep_dataguide:printed_in_original"
-            elif len(have) < len(paths):
-                out[i] = "keep_dataguide:original_missing"
-            else:
-                out[i] = "use_dart_first"
-    return out
-
-
-def compare_with_dart(panel: pd.DataFrame, filings: pd.DataFrame, decisions: dict[str, tuple[float, str]],
-                      amounts: dict[str, list[float]]) -> pd.DataFrame:
-    """B2: the used value against the DART originals of its own filing group. Review only, values are not changed.
-
-    same: a DART decision received on the first day has the amount. tier_only: the amount (or another DataGuide tier)
-    is in those originals under another tier. sign: same size, opposite sign. later_filing_only: only a later version
-    (e.g. a correction) of the group has it. unexplained: DART has a value that matches none of these.
-    """
-    group = GROUP
-    order = label_checked(filings).sort_values(["rcept_dt", "rcept_no"])
-    members = order.groupby(group).rcept_no.agg(list)
-    group_of = order.set_index("rcept_no")[group]
-    rows = []
-    for r in panel.itertuples():
-        if not isinstance(r.rcept_no, str) or pd.isna(r.equity):
-            rows.append((None, None, None))
-            continue
-        first = r.same_day_receipts.split(";")
-        dec = [decisions[x] for x in first if x in decisions]
-        later = [x for x in members.get(tuple(group_of.loc[r.rcept_no]), []) if x not in first]
-        mine = [v for v in (r.equity, r.sep, r.cons, r.owners, r.cons - r.nci if pd.notna(r.cons) and pd.notna(r.nci) else None)
-                if v is not None and pd.notna(v)]
-        if any(same_amount(r.equity, d[0]) for d in dec):
-            cls = "same"
-        elif any(same_amount(v, a) for v in mine for x in first for a in amounts.get(x, []) + [d[0] for d in dec]):
-            cls = "tier_only"
-        elif any(same_amount(-r.equity, d[0]) for d in dec):
-            cls = "sign"
-        elif any(same_amount(r.equity, a) for x in later for a in amounts.get(x, []) + ([decisions[x][0]] if x in decisions else [])):
-            cls = "later_filing_only"
-        elif dec:
-            cls = "unexplained"
-        else:
-            cls = "no_dart_value"
-        rows.append((dec[0][0] if dec else None, dec[0][1] if dec else None, cls))
-    return pd.DataFrame(rows, index=panel.index, columns=["dart_equity", "dart_tier", "dart_compare"])
-
-
-def correction_versions(panel: pd.DataFrame, filings: pd.DataFrame, decisions: dict[str, tuple[float, str]],
-                        amounts: dict[str, list[float]], last_days: pd.Series) -> pd.DataFrame:
-    """B3 (user decision 2026-11-04): corrections are never back-dated (P1) and replace a value from their receipt (P10).
-
-    Each dated value becomes one or more versions (value, receipt, usable month):
-    - DataGuide holds the corrected value (dart_compare later_filing_only): until the correcting receipt the first-day
-      DART value is used (its own tier); from the correcting receipt the DataGuide value. When the first-day original
-      gave no value, the DataGuide value is used from the first receipt and marked
-      dataguide_possibly_corrected (user decision 2026-11-04: a known limit, an exception to P1).
-    - After the anchor, every later DART version of the same filing group whose decision has the DataGuide tier and a
-      different amount starts a new version (dart_correction). Groups whose DART value differs for other reasons
-      (tier_only, unexplained) are left to B4.
-    """
-    group = GROUP
-    order = label_checked(filings).sort_values(["rcept_dt", "rcept_no"])
-    members = order.groupby(group).rcept_no.agg(list)
-    info = order.set_index("rcept_no")
-    rows = []
-    usable = panel.rcept_no.notna() & panel.equity.notna()
-    if "exclude_reason" in panel:
-        usable &= panel.exclude_reason.isna()
-    for r in panel[usable].itertuples():
-        first = r.same_day_receipts.split(";")
-        later = [x for x in members.get(tuple(info.loc[r.rcept_no, group]), []) if x not in first]
-        base = dict(stock_code=r.stock_code, month=r.month)
-        versions, start = [], 0
-        if getattr(r, "b4_action", None) == "use_dart_first":
-            versions.append((r.dart_equity, r.dart_tier, r.rcept_no, r.rcept_dt, "dart_first_differs"))
-        elif r.dart_compare == "later_filing_only":
-            fix = next(i for i, x in enumerate(later) if any(same_amount(r.equity, a) for a in
-                                                             amounts.get(x, []) + ([decisions[x][0]] if x in decisions else [])))
-            dec = next((decisions[x] for x in first if x in decisions), None)
-            if dec:
-                versions.append((dec[0], dec[1], r.rcept_no, r.rcept_dt, "dart_first_before_correction"))
-                versions.append((r.equity, r.tier, later[fix], info.loc[later[fix], "rcept_dt"], "dataguide_from_correction"))
-            else:
-                versions.append((r.equity, r.tier, r.rcept_no, r.rcept_dt, "dataguide_possibly_corrected"))
-            start = fix + 1
-        else:
-            versions.append((r.equity, r.tier, r.rcept_no, r.rcept_dt, "dataguide"))
-        if r.dart_compare in ("same", "later_filing_only"):
-            current = r.equity
-            for x in later[start:]:
-                if x in decisions and decisions[x][1] == r.tier and not same_amount(current, decisions[x][0]):
-                    current = decisions[x][0]
-                    versions.append((current, r.tier, x, info.loc[x, "rcept_dt"], "dart_correction"))
-        for seq, (value, tier, receipt, day, source) in enumerate(versions):
-            rows.append({**base, "seq": seq, "tier": tier, "equity": value, "source": source, "rcept_no": receipt, "rcept_dt": day,
-                         "available_month": usable_month(day, last_days)})
-    return pd.DataFrame(rows, columns=["stock_code", "month", "seq", "tier", "equity", "source", "rcept_no", "rcept_dt", "available_month"])
+    usable = panel[panel.rcept_no.notna() & panel.equity.notna() & panel.exclude_reason.isna()]
+    if usable.duplicated(["stock_code", "month"]).any():
+        raise ValueError("dated_values_duplicate_stock_month")
+    out = usable[["stock_code", "month", "tier", "equity", "rcept_no", "rcept_dt", "available_month"]].copy()
+    out.insert(4, "source", "dataguide")
+    return out.reset_index(drop=True)
 
 
 def last_trading_days(dates: pd.Series) -> pd.Series:
@@ -494,8 +370,22 @@ def usable_month(receipt: str | None, last_days: pd.Series) -> str | None:
     return (month + int(late)).strftime("%Y-%m")
 
 
+def data_period(root: Path, final: bool):
+    """src.periods 기간(개발 2021-12 / 최종 = 교수님 CSV 마지막 달)."""
+    import yaml
+    from src import periods
+    config = yaml.safe_load((Path(root) / "config/experiment.yaml").read_text(encoding="utf-8"))
+    return config, periods.resolve(config, root, final=final)
+
+
+def marcap_dates(root: Path, period) -> pd.Series:
+    from src import periods
+    return pd.concat(pd.read_parquet(Path(root) / p, columns=["Date"]).Date for p in periods.marcap_paths(root, period))
+
+
 def build(root: Path, raw: Path = RAW, *, include_test: bool = False) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict]:
-    """include_test: test_sealed 폴더의 DataGuide 파일도 쓴다(모델 고정 뒤 테스트 입력을 만들 때만).
+    """include_test: 최종 표(src.periods final). test_sealed 폴더의 DataGuide 파일, 자료 끝 연도까지의 marcap,
+    테스트 묶음 교수님 CSV 종목도 쓴다. 기본은 개발 기간(2021년까지).
     파일은 이름이 아니라 항목 코드로 찾는다(dataguide_files, 2026-11-26). 종류마다 파일이 여럿이면 합친다."""
     from src.preprocessing import dataguide_files
     frames, inputs = {}, {}
@@ -525,61 +415,51 @@ def build(root: Path, raw: Path = RAW, *, include_test: bool = False) -> tuple[p
     history = facts[facts.receipt_id.isin(metadata.loc[metadata.disclosure_format.eq("document_only"), "receipt_id"])]
     with_cfs = set(history[history.statement_type.eq("CFS") & history.concept.isin(["total", "owners"])].receipt_id)
     panel = apply_kgaap_consolidated_rule(panel, with_cfs)
-    recomputed = decisions_from_facts(metadata, facts)
-    decided = recomputed[["receipt_id", "equity", "equity_tier"]]
-    decided = decided[decided.equity.notna() & decided.equity.ne("")].drop_duplicates("receipt_id")
-    decisions = {k: (float(v), t) for k, v, t in zip(decided.receipt_id, decided.equity, decided.equity_tier)}
-    panel = panel.join(compare_with_dart(panel, filings, decisions, amounts))
     panel["identity_check"] = identity_check(panel)
-    raw_paths = recomputed[["receipt_id", "raw_path"]].dropna().drop_duplicates("receipt_id")
-    panel["b4_action"] = resolve_differences(panel, root, dict(zip(raw_paths.receipt_id, raw_paths.raw_path)))
-    # B4 (user decision 2026-11-04): a DataGuide value whose own statement misses assets - liabilities = equity by 1%
-    # of equity or more, without a DART original confirming it, is not used. Smaller misses are rounding or printing
-    # in the source (observed: at most 0.003%, while the failures that matter are above 600%) and are only marked.
+    # A DataGuide value whose own statement misses assets - liabilities = equity by 1% of equity or more is not used
+    # (2026-11-04 B4; 2026-11-30 user decision: without asking DART whether the amount was printed there). Smaller misses
+    # are rounding or printing in the source and are only marked.
     panel["identity_gap_ratio"] = identity_gap_ratio(panel)
-    unconfirmed = (panel.identity_check.eq("fail") & panel.identity_gap_ratio.ge(IDENTITY_EXCLUDE_RATIO)
-                   & ~panel.dart_compare.isin(["same", "tier_only"]) & panel.rcept_no.notna())
+    failed = panel.identity_check.eq("fail") & panel.identity_gap_ratio.ge(IDENTITY_EXCLUDE_RATIO) & panel.rcept_no.notna()
     panel["exclude_reason"] = None
-    panel.loc[unconfirmed, "exclude_reason"] = "identity_failed_unconfirmed"
-    dates = pd.concat(pd.read_parquet(p, columns=["Date"]).Date for p in [root / MARCAP / f"marcap-{year}.parquet" for year in range(2000,2022)])
-    last_days = last_trading_days(dates)
+    panel.loc[failed, "exclude_reason"] = "identity_failed"
+    from src import periods
+    config, period = data_period(root, include_test)
+    last_days = last_trading_days(marcap_dates(root, period))
     panel["available_month"] = [usable_month(r, last_days) for r in panel.rcept_dt]
     codes = set()
-    for p in PANEL_NAMES:
+    for p in periods.panel_csv(config, period, "company_name"):
         with (root / p).open(encoding="utf-8-sig", newline="") as stream:
             codes |= set(next(csv.reader(stream))[1:])
     panel["panel"] = panel.stock_code.isin(codes)
     p = panel[panel.panel]
-    versions = correction_versions(p, filings, decisions, amounts, last_days)
-    late = versions[versions.source.ne("dataguide")]
+    values = dated_values(p)
     summary = {"rows": len(panel), "panel_rows": len(p), "panel_companies": int(p.stock_code.nunique()),
                "rows_without_fiscal_month": without_fiscal_month,
                "panel_tiers": p.tier.value_counts().to_dict(), "panel_with_receipt": int(p.rcept_dt.notna().sum()),
                "panel_receipt_basis": p.receipt_basis.value_counts().to_dict(),
                "panel_no_receipt_reason": p.no_receipt_reason.value_counts().to_dict(),
                "panel_month_overrides": p.month_note.fillna("").str.split(":").str[0].replace("", "none").value_counts().to_dict(),
-               "panel_dart_compare": p.dart_compare.value_counts().to_dict(),
                "panel_identity_check": p.identity_check.value_counts().to_dict(),
-               "panel_b4_action": p.b4_action.value_counts().to_dict(),
                "panel_exclude_reason": p.exclude_reason.value_counts().to_dict(),
                "override_candidates": (candidates.type + ":" + candidates.basis).value_counts().to_dict(),
                "override_problems": problems,
-               "versions": len(versions), "version_sources": versions.source.value_counts().to_dict(),
-               "periods_with_correction_versions": int(late.drop_duplicates(["stock_code", "month"]).shape[0]),
+               "values": len(values),
                "kgaap_consolidated_in_report": p.kgaap_consolidated_in_report.value_counts().to_dict()}
     meta = {"inputs": inputs, "dart_inputs": {p.as_posix(): sha256(root / p) for p in (DART_FILINGS, DART_FACTS)},
             "calculation_code_sha256": sha256(Path(__file__)),
             "overrides": {"file": OVERRIDES.as_posix(), "sha256": sha256(root / OVERRIDES) if (root / OVERRIDES).exists() else None,
                           "approved": len(overrides)},
-            "rules": "\n".join(f.__doc__ or "" for f in (attach_receipts, apply_month_overrides, compare_with_dart, identity_check, resolve_differences, override_candidates,
-                                                          correction_versions)) + "\n" + (__doc__ or ""), "summary": summary}
-    return panel, versions, candidates, meta
+            "rules": "\n".join(f.__doc__ or "" for f in (attach_receipts, apply_month_overrides, identity_check,
+                                                          override_candidates, dated_values)) + "\n" + (__doc__ or ""),
+            "summary": summary}
+    return panel, values, candidates, meta
 
 
 COLUMNS = ["stock_code", "name", "month", "month_dataguide", "month_note", "fy", "quarter", "fm", "std", "kind", "tier", "equity",
            "owners", "nci", "cons", "sep", "tier_dataguide", "equity_dataguide", "kgaap_consolidated_in_report", "rcept_dt", "rcept_no",
            "same_day_receipts", "corp_code", "receipt_basis", "no_receipt_reason", "available_month", "sep_assets", "sep_liabilities",
-           "cons_assets", "cons_liabilities", "identity_check", "identity_gap_ratio", "dart_equity", "dart_tier", "dart_compare", "b4_action", "exclude_reason", "panel"]
+           "cons_assets", "cons_liabilities", "identity_check", "identity_gap_ratio", "exclude_reason", "panel"]
 
 
 def main() -> None:
@@ -587,7 +467,7 @@ def main() -> None:
     parser.add_argument("--execute", action="store_true", help="Write outputs/run_id/DATAGUIDE_EQUITY/<stamp>/; default prints the summary only")
     args = parser.parse_args()
     root = Path.cwd().resolve()
-    panel, versions, candidates, meta = build(root)
+    panel, values, candidates, meta = build(root)
     print(json.dumps(meta["summary"], ensure_ascii=False, indent=2))
     if not args.execute:
         print("DRY-RUN: nothing written.")
@@ -596,7 +476,7 @@ def main() -> None:
     out.mkdir(parents=True)
     panel[COLUMNS].to_parquet(out / "equity_panel.parquet", index=False)
     panel[COLUMNS].to_csv(out / "equity_panel.csv", index=False, encoding="utf-8-sig")
-    versions.to_parquet(out / "equity_versions.parquet", index=False)  # panel stocks only; one row per (period, version)
+    values.to_parquet(out / "equity_values.parquet", index=False)  # panel stocks only; one row per period
     candidates.to_csv(out / "override_candidates.csv", index=False, encoding="utf-8-sig")  # how overrides are found
     (out / "run.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     print("saved:", out.relative_to(root).as_posix())

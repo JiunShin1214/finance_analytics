@@ -36,6 +36,8 @@ DEVELOPMENT_MONTHS = {
     "warmup_2000": ("2000-01", "2000-12"),
     "train_2001_2021": ("2001-01", "2021-12"),
 }
+# 최종 표(src.periods final=True)에서만 읽는 묶음. 개발 표·학습은 DEVELOPMENT_MONTHS만.
+PROVIDED_MONTHS = {**DEVELOPMENT_MONTHS, "test_2022_2025": ("2022-01", "2025-12")}
 PANEL_COLUMNS = ("stock_id", "month", "return", "market_cap", "eligible")
 # eligible는 원자료에서 확인 불가: nullable boolean 결측, 적격성 인증 아님.
 WIDE_PANEL_COLUMNS = (*PANEL_COLUMNS, "price", "shares_outstanding", "company_name", "isin")
@@ -49,9 +51,9 @@ TRADING_DAY_COLUMNS = ("month", "last_trading_day")
 # 최종 자기자본 as-of(src.preprocessing.equity_asof, data/interim/asof.parquet)의 실제 열. 키 이름은 stock_code를 유지한다.
 EQUITY_ASOF_COLUMNS = (
     "stock_code", "base_month", "equity", "tier", "statement_month", "statement_date", "source", "rcept_no", "rcept_dt",
-    "available_month", "expiry_date", "equity_age_months", "possibly_corrected", "market_cap_present", "usable", "reason",
+    "available_month", "expiry_date", "equity_age_months", "market_cap_present", "usable", "reason",
 )
-# DART 원문만으로 만드는 as-of 중간표(dart_extract.join_equity_asof, equity_asof의 DART 전용 보충에 쓰임).
+# DART 원문만으로 만드는 as-of 중간표(dart_extract.join_equity_asof). 2026-11-30부터 최종 as-of 계산에는 쓰지 않는다.
 # 최종 asof.parquet의 열은 EQUITY_ASOF_COLUMNS다. 결측 행도 유지하고 사유를 asof_status/exclusion_reason에 남긴다.
 ASOF_COLUMNS = (
     "stock_id", "base_month", "corp_code", "mapping_status", "mapping_basis",

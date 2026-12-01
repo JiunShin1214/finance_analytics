@@ -3,18 +3,21 @@
 정의·근거·결정은 config BASE_FEATURES(2026-11-19~21 사용자 결정, 노션 「12주차 실행」 2-2)를 따른다.
 중간 집계(marcap 월 집계, 시장 일수익률, 연간 재무)는 파일로 남기지 않고 메모리에서 계산한다.
 입력은 data/ 파일과 config뿐이며 이전 실행 기록을 읽지 않는다. 테스트 기간(2022~) 파일은 열지 않는다.
+예외: --final(최종 표, src.periods)은 교수님 CSV 마지막 달까지 모든 자료(테스트 봉인 폴더 포함)를 읽고 DATA_PERIOD.final_dir에 쓴다.
 
 열: stock_id, base_month, eligible, financial(금융업 판정), 피처 24개(종목 20 + 시장 공통 4), 피처별 <이름>_reason(값이 없을 때 이유).
 시장 공통 4개(mkt_ret, mkt_ret3, mkt_vol12, breadth)는 같은 달 모든 종목이 같은 값이다.
 
 실행: python -m src.features.base             (계산·검사만, 쓰지 않음)
       python -m src.features.base --execute   (base_features.parquet 쓰기)
+      python -m src.features.base --final --execute   (전체 기간 → data/final/base_features.parquet)
 """
 from __future__ import annotations
 
 import argparse
 import glob
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -61,13 +64,15 @@ def _long(w: pd.DataFrame, name: str) -> pd.Series:
 
 # ---------------------------------------------------------------- 일별 시장 자료(marcap)
 
-def load_marcap(root: Path, cfg: dict, stock_ids: set[str]) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """marcap 2000~2021. (패널 종목의 일별 행, 시장수익률용 KOSPI 전 종목 행). 종목코드 6자리, 일수익률은 소수."""
+def load_marcap(root: Path, cfg: dict, stock_ids: set[str], last_year: int = 2021) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """marcap 2000~last_year(개발 2021, 최종은 자료 끝 연도). (패널 종목의 일별 행, 시장수익률용 KOSPI 전 종목 행).
+    종목코드 6자리, 일수익률은 소수."""
     keep, kospi = [], []
     for f in sorted(glob.glob(str(root / cfg['inputs']['marcap_dir'] / 'marcap-*.parquet'))):
-        if int(Path(f).stem.split('-')[1]) > 2021:
+        if int(Path(f).stem.split('-')[1]) > last_year:
             continue
-        guard_development(f)
+        if last_year <= 2021:
+            guard_development(f)
         m = pd.read_parquet(f, columns=MARCAP_COLUMNS)
         m['stock_id'] = m.Code.astype(str).str.strip().str.zfill(6)   # 2000-01~05 파일은 앞 0이 빠져 있음
         m['date'] = pd.to_datetime(m.Date)
@@ -157,13 +162,28 @@ def weekly_beta(daily: pd.DataFrame, mkt: pd.Series, months: list[str], window: 
 
 # ---------------------------------------------------------------- 월 자료(KOSPI 지수, 배당 포함 수익률)
 
+def kospi_index_file(root: Path, cfg: dict) -> Path:
+    """KOSIS 코스피 지수 CSV. config 값은 파일 이름 규칙(예: 코스피_지수_*.csv)이고, 여럿이면 이름(받은 시각)이 가장 늦은 것."""
+    files = sorted((root / cfg['inputs']['kospi_index_csv']).parent.glob(Path(cfg['inputs']['kospi_index_csv']).name))
+    if not files:
+        raise FileNotFoundError('kospi_index_csv_missing:' + cfg['inputs']['kospi_index_csv'])
+    return files[-1]
+
+
 def kospi_monthly(root: Path, cfg: dict) -> pd.Series:
-    path = root / cfg['inputs']['kospi_index_csv']
-    guard_development(path)
-    k = pd.read_csv(path, encoding='utf-8-sig')
+    """월말 지수(연월말 행). KOSIS 받는 방식에 따라 인코딩(UTF-8/cp949)과 구분 열 수(2~3개)가 달라서
+    'YYYY.MM' 모양인 열만 월로 읽는다(2026-11-26)."""
+    path = kospi_index_file(root, cfg)
+    for enc in ('utf-8-sig', 'cp949'):
+        try:
+            k = pd.read_csv(path, encoding=enc)
+            break
+        except UnicodeDecodeError:
+            continue
     row = k[k.iloc[:, 0].astype(str).str.contains('연월말')].iloc[0]
-    level = pd.to_numeric(row.iloc[2:], errors='coerce').astype(float)
-    level.index = [c.replace('.', '-') for c in level.index]
+    months = [c for c in k.columns if re.fullmatch(r'\d{4}\.\d{2}', str(c))]
+    level = pd.to_numeric(row[months], errors='coerce').astype(float)
+    level.index = [c.replace('.', '-') for c in months]
     return level
 
 
@@ -199,7 +219,65 @@ def select_annual(panel: pd.DataFrame) -> pd.DataFrame:
     a = panel[panel.kind.eq('사업') & panel.rcept_no.notna() & panel.available_month.notna()
               & panel.tier.isin(CONSOLIDATED_TIERS + ('T3_separate_total',)) & panel.exclude_reason.isna()].copy()
     a['side'] = np.where(a.tier.isin(CONSOLIDATED_TIERS), 'cons', 'sep')
-    return a[['code', 'stock_code', 'fy', 'month', 'std', 'tier', 'side', 'available_month', 'rcept_dt', 'cons_assets', 'sep_assets']]
+    out = a[['code', 'stock_code', 'fy', 'month', 'std', 'tier', 'side', 'available_month', 'rcept_dt', 'cons_assets', 'sep_assets']]
+    # 배당 공개 시점용(2026-11-29, 검토 2-③ 재수정): 모든 정기보고서(분기·반기·사업) 행의 보고 기간 끝 달과 공시월
+    # (자기자본 사용 여부와 무관, 날짜 없으면 빈 칸)
+    rep = panel.loc[panel.kind.isin(['분기', '반기', '사업']), ['stock_code', 'month', 'available_month']].copy()
+    rep = rep.sort_values('available_month').drop_duplicates(['stock_code', 'month'])   # 같은 기간은 가장 이른 공시월
+    out.attrs['periodic_reports'] = rep.reset_index(drop=True)
+    return out
+
+
+def dividend_contribution(total_ret: pd.DataFrame, price_ret: pd.DataFrame, cap: pd.DataFrame) -> pd.DataFrame:
+    """월 배당 기여분(월 × 종목) = (배당 포함 수익률 − 주가 수익률) × 전월 말 시가총액(2026-11-29 수정).
+    실제 현금배당액이 아니라 수익률 차이로 추정한 대리값이다. 교수님 수익률의 산식은 미확인이고, 배당락일 재투자 방식이면
+    현금배당 × (월말 가격 ÷ 배당락일 가격)이 된다. 음수·작은 차이도 그대로 둔다(0으로 바꾸지 않음)."""
+    return (total_ret - price_ret) * cap.shift(1)
+
+
+def latest_report_end(months, stocks, reports: pd.DataFrame) -> pd.DataFrame:
+    """기준월 t(행) × 종목: t월까지 공시된 정기보고서(분기·반기·사업) 중 가장 최근 보고 기간 끝 달 E(Period 서수, 없으면 결측).
+    배당이 있었는지와 무관하게 E가 갱신된다(무배당 보고서 포함). 공시월(DART 접수일, P4)이 없는 보고서는 쓰지 않는다.
+    가정(미검증): E의 보고서가 공시됐으면 E까지의 배당 기여분을 안다고 본다. 배당액이 실제로 그 보고서에 있는지는
+    2022~2025 표본에서만 대조했고(outputs/run_id/DIVIDEND_CHECK), 학습 기간과 정정 전후 값은 확인하지 못했다."""
+    t = pd.PeriodIndex(months, freq='M').asi8
+    out = np.full((len(t), len(stocks)), np.nan)
+    r = reports[reports.stock_code.isin(set(stocks)) & reports.month.notna() & reports.available_month.notna()]
+    col = {s: j for j, s in enumerate(stocks)}
+    for s, g in r.groupby('stock_code'):
+        end = pd.PeriodIndex(g.month, freq='M').asi8
+        av = pd.PeriodIndex(g.available_month, freq='M').asi8
+        order = np.argsort(av, kind='stable')
+        best = np.maximum.accumulate(end[order])
+        n = np.searchsorted(av[order], t, side='right')        # 공시월 ≤ t인 보고서 수
+        out[n > 0, col[s]] = best[n[n > 0] - 1]
+    return pd.DataFrame(out, index=pd.Index(months, name='month'), columns=stocks)
+
+
+def dividend_sum_to_report(D: pd.DataFrame, E: pd.DataFrame, last_days: pd.Series) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(E까지 연속 12개월(E−11~E) 배당 기여분 합, 값이 없는 이유). 12개월 중 하나라도 D가 없으면 결측(0으로 보지 않음).
+    E가 없으면 결측, t월 마지막 거래일이 E + 18개월 말을 지나면 만료(재무 피처와 같은 P3 — 오래된 값을 쓰지 않으려는 규칙).
+    공시월이 아니라 보고 기간으로 창을 잡아, 공시가 3월·4월로 옮겨도 같은 12개월을 한 번만 더한다."""
+    S = sum(D.shift(k) for k in range(12)).to_numpy()           # 달마다 그 달까지 12개월 합(하나라도 없으면 NaN)
+    t = pd.PeriodIndex(D.index, freq='M')
+    pos = {o: i for i, o in enumerate(t.asi8)}
+    last = {str(k): v for k, v in last_days.items()}
+    day = [last.get(m, pd.Period(m, 'M').to_timestamp(how='end')) for m in D.index]
+    out = np.full(D.shape, np.nan)
+    why = np.full(D.shape, None, dtype=object)
+    for i in range(len(t)):
+        e = E.to_numpy()[i]
+        for o in np.unique(e[~np.isnan(e)]):
+            hit = e == o
+            if day[i] > (pd.Period(ordinal=int(o), freq='M') + 18).to_timestamp(how='end').normalize():
+                why[i, hit] = 'report_expired_18m'
+            elif int(o) in pos:
+                out[i, hit] = S[pos[int(o)], hit]
+        why[i, np.isnan(e)] = 'no_public_periodic_report'
+    blank = np.isnan(out) & pd.isna(why)
+    why[blank] = 'dividend_window_missing'
+    wrap = lambda a: pd.DataFrame(a, index=D.index, columns=D.columns)
+    return wrap(out), wrap(why)
 
 
 def annual_flows(root: Path, cfg: dict, *, include_test: bool = False) -> pd.DataFrame:
@@ -241,14 +319,15 @@ def read_hist_industry(path: Path, item: str) -> pd.DataFrame:
 
 
 def financial_flags(root: Path, cfg: dict, *, include_test: bool = False) -> tuple[dict, dict]:
-    """금융업 판정(2026-11-23 사용자 B): KSIC 11차 대분류 K(Static, 현재 분류)이고 그 사업보고서 결산월의 시장 대표 업종(Hist.)도
-    금융일 때만 금융. 시점은 재무 피처와 같은 사업보고서 공시월(결정 A). Hist. 값이 없는 결산월은 그 회사의 가장 가까운
-    이전 결산월 값을 이어 쓰고, 이전 값도 없으면 Static K를 따른다."""
+    """금융업 판정(2026-11-28 사용자 결정 A, 누수 검토): 그 사업보고서 결산월의 시장 대표 업종(Hist.)이 금융일 때만 금융.
+    KSIC(Static)는 2021 회계기준의 현재 분류 하나라 과거 행에 쓰면 나중 정보가 되므로 쓰지 않는다(이전 B 규칙: Static K이고
+    Hist.도 금융일 때만 → 지주회사 69곳·Hist. 빈칸의 Static 대체에서 현재 분류 사용). 시점은 재무 피처와 같은 사업보고서
+    공시월(결정 A). Hist. 값이 없는 결산월은 그 회사의 가장 가까운 이전 결산월 값을 이어 쓴다. 그 시점까지 확인된 기록이
+    하나도 없으면(상장 직후 상장 전 회계연도, DataGuide 기록 없음) '모름'(None) → 금융업 제외 피처 6개를 빈 칸으로
+    (2026-11-29 사용자 "애매하면 빼자" + 재검토: 나중 기록(상장 연도 등)으로 빈 칸 여부를 정하지 않는다. 결산월 이후의
+    기록을 넣거나 빼도 판정이 같다)."""
     from src.preprocessing.dataguide_extract import statement_month
     ind = cfg['inputs']['industry']
-    s, _ = dataguide_files.read_role(root, 'industry_static', {ind['ksic_section_item']: 'ksic'}, text=('ksic',),
-                                     include_test=include_test)
-    static_k = {c[1:] for c in s.code[s.ksic.eq('K')]}
     hs = [read_hist_industry(p, ind['hist_item']) for p in dataguide_files.paths(root, 'industry_hist', include_test=include_test)]
     h = hs[0] if len(hs) == 1 else pd.concat(hs, ignore_index=True).drop_duplicates(['code', 'fm', 'fy'])
     h = h[h.industry.notna()]
@@ -257,21 +336,22 @@ def financial_flags(root: Path, cfg: dict, *, include_test: bool = False) -> tup
     h = h.assign(month=[statement_month(y, m, '결산') for y, m in zip(h.fy, h.fm)], fin=h.industry.str.contains('금융'),
                  stock_id=h.code.str[1:])
     h = h.groupby(['stock_id', 'month']).fin.any().reset_index()
-    hist = {k: sorted(zip(g.month, g.fin)) for k, g in h[h.stock_id.isin(static_k)].groupby('stock_id')}
-    return {'static_k': static_k, 'hist': hist}, {'static_k_companies': len(static_k), 'hist_company_statements': int(len(h)),
+    hist = {k: sorted(zip(g.month, g.fin)) for k, g in h.groupby('stock_id')}
+    return {'hist': hist}, {'hist_companies': len(hist), 'hist_company_statements': int(len(h)),
                                                  'hist_rows_without_fiscal_month': no_fm}
 
 
-def is_financial(fin: dict | None, stock_id: str, statement_month: str) -> bool:
-    """financial_flags 규칙으로 한 종목·사업보고서(결산월)의 금융 여부."""
-    if fin is None or stock_id not in fin['static_k']:
+def is_financial(fin: dict | None, stock_id: str, statement_month: str) -> bool | None:
+    """financial_flags 규칙으로 한 종목·사업보고서(결산월)의 금융 여부. None = 모름(금융업 제외 피처를 빈 칸으로)."""
+    if fin is None:
         return False
+    hist = fin['hist'].get(stock_id, [])
     best = None
-    for m, f in fin['hist'].get(stock_id, []):   # 결산월 오름차순
+    for m, f in hist:   # 결산월 오름차순
         if m > statement_month:
             break
         best = f
-    return True if best is None else bool(best)
+    return None if best is None else bool(best)   # 그 결산월까지 기록 없음 → 모름(나중 기록은 보지 않음)
 
 
 # ---------------------------------------------------------------- 연간 재무 as-of
@@ -327,14 +407,16 @@ def industry_features(acc: pd.DataFrame, cap: pd.Series) -> dict:
         'pct_accruals': (acc.ni_owner - acc.cfo) / acc.ni_owner.abs().where(acc.ni_owner.ne(0)),   # Hafzalla 등 2011
         'sales_growth': acc.sales / pos(acc.sales_prev) - 1,                            # Lakonishok 등 1994, GHZ sgr
     }
-    nonfin = ~acc.financial.fillna(False).astype(bool)
+    nonfin = acc.financial.astype('boolean').eq(False).fillna(False).to_numpy(dtype=bool)   # 금융·모름(None)은 빈 칸
     return {k: v.where(nonfin) for k, v in f.items()}
 
 
-def equity_asof(root: Path, config: dict) -> pd.Series:
+def equity_asof(root: Path, config: dict, *, final: bool = False) -> pd.Series:
     """B/M과 같은 자기자본(H1 as-of의 usable 값), (stock_id, base_month) 색인.
     as-of는 0 이하(자본잠식)를 usable=False, reason=nonpositive_equity로 두므로 그 값은 남겨 이유 표시에 쓰고, RMW에서는 결측."""
-    a = pd.read_parquet(root / config['PATHS']['asof'], columns=['stock_code', 'base_month', 'equity', 'usable', 'reason'])
+    from src import periods
+    a = pd.read_parquet(root / periods.table_path(config, 'asof', final=final),
+                        columns=['stock_code', 'base_month', 'equity', 'usable', 'reason'])
     a = a[a.usable.eq(True) | a.reason.eq('nonpositive_equity')]
     return a.set_index(['stock_code', 'base_month']).equity.rename_axis(['stock_id', 'base_month']).astype(float)
 
@@ -343,16 +425,23 @@ def equity_asof(root: Path, config: dict) -> pd.Series:
 
 def build_base(root: Path, config: dict, *, statements: pd.DataFrame | None = None,
                include_test: bool = False) -> tuple[pd.DataFrame, dict]:
+    """include_test=True: 최종 표(src.periods final). 기준월 끝 = 자료 끝의 전달, 입력은 data/final 표."""
+    from src import periods
     cfg = config['BASE_FEATURES']
     root = Path(root)
+    period = periods.resolve(config, root, final=include_test)
     first, last = cfg['base_months']
+    if include_test:
+        last = period.last_base_month
+    elif last != period.last_base_month:
+        raise ValueError('base_months_end_must_match_DATA_PERIOD')
     months = pd.period_range(first, last, freq='M').astype(str).tolist()
-    panel = pd.read_parquet(root / config['PATHS']['panel'],
+    panel = pd.read_parquet(root / periods.table_path(config, 'panel', final=include_test),
                             columns=['stock_id', 'month', 'return', 'market_cap', 'price', 'shares_outstanding', 'eligible'])
-    if panel.month.max() > '2021-12':
+    if panel.month.max() > period.end:
         raise PermissionError('development_months_only')
     all_months = sorted(panel.month.unique())
-    td = pd.read_parquet(root / config['PATHS']['trading_days'])
+    td = pd.read_parquet(root / periods.table_path(config, 'trading_days', final=include_test))
     last_days = pd.to_datetime(td.set_index('month').last_trading_day)
     p = panel.set_index(['stock_id', 'month']).sort_index()
     feats = {}
@@ -364,7 +453,7 @@ def build_base(root: Path, config: dict, *, statements: pd.DataFrame | None = No
     feats['ln_price'] = np.log(p.price.where(p.price.gt(0)))
 
     # marcap 일별
-    daily, kospi = load_marcap(root, cfg, set(panel.stock_id))
+    daily, kospi = load_marcap(root, cfg, set(panel.stock_id), last_year=period.end_year)
     mkt = market_daily_return(kospi)
     del kospi
     dm = daily_monthly(daily, mkt, int(cfg['daily_rules']['ivol_min_days']))
@@ -381,22 +470,31 @@ def build_base(root: Path, config: dict, *, statements: pd.DataFrame | None = No
     feats['beta'] = weekly_beta(daily, mkt, months)
     del daily
 
-    # 배당수익률(C-4): 월 배당수익 = (1+배당 포함 수익률)/(1+주가수익률) − 1, × 전월 말 시가총액, 최근 12개월 합 / t월 말 시가총액
-    tot = total_return_monthly(root, cfg, include_test=include_test).set_index(['stock_id', 'month']).r_tot
-    div_ret = (1 + tot.reindex(dmi.index)) / (1 + dmi.r_px) - 1
-    capw = _wide(p.market_cap.where(p.market_cap.gt(0)), all_months)
-    amt12 = (_wide(div_ret, all_months) * capw.shift(1)).rolling(12, min_periods=12).sum()
-    feats['dy'] = _long(amt12 / capw, 'dy')
+    # 추정 배당 기여분 ÷ 시가총액(dy, 2026-11-29 정의 수정). 실제 현금배당수익률이 아닌 대리변수다.
+    # 배당 포함 수익률 = 교수님 CSV 수익률(2026-11-28 결정 F), 주가 수익률 = marcap 일수익률의 월 누적. 12월 배당이 금액 확정 전에
+    # 교수님 수익률에 들어 있는 것은 그대로 쓴다(결정 G). 기여분은 t월까지 공시된 가장 최근 보고 기간 끝 E까지의 12개월만 더한다.
+    stmts = statements if statements is not None else annual_statements(root, include_test=include_test)
+    capw = _wide(p.market_cap.where(p.market_cap.gt(0) & np.isfinite(p.market_cap)), all_months)
+    D = dividend_contribution(_wide(p['return'].reindex(dmi.index), all_months).reindex(columns=capw.columns),
+                              _wide(dmi.r_px, all_months).reindex(columns=capw.columns), capw)
+    reports = stmts.attrs.get('periodic_reports', pd.DataFrame(columns=['stock_code', 'month', 'available_month']))
+    E = latest_report_end(D.index, D.columns, reports)
+    dsum, dy_why = dividend_sum_to_report(D, E, last_days)
+    feats['dy'] = _long(dsum / capw, 'dy')
+    dy_why = dy_why.where(dsum.isna() | capw.notna(), 'no_market_cap')
+    dividend_record = {'definition': 'sum((return - price_return) * lagged cap over 12 months to latest public report end) / cap',
+                       'reports': int(len(reports)), 'reason_counts_all_cells': {str(k): int(v) for k, v in
+                                                                                 dy_why.stack().value_counts().items()}}
 
     # 재무(ROA, E/P)
-    stmts = statements if statements is not None else annual_statements(root, include_test=include_test)
     fin, fin_record = financial_flags(root, cfg, include_test=include_test)
+    fin_record['note'] = 'Hist only; no record up to the statement month -> unknown (6 financial-excluded features blank)'
     acc = accounting_asof(stmts, annual_flows(root, cfg, include_test=include_test), months, last_days, fin).set_index(['stock_id', 'base_month'])
     feats['roa'] = acc.ni_owner / acc.assets_prev.where(acc.assets_prev.gt(0))
     cap_at = p.market_cap.where(p.market_cap.gt(0)).reindex(pd.MultiIndex.from_tuples(acc.index, names=['stock_id', 'month']))
     feats['ep'] = pd.Series(acc.ni_owner.to_numpy() / cap_at.to_numpy(), index=acc.index)
     # RMW: 영업이익 / B/M과 같은 자기자본(t월 as-of). 자본 0 이하(자본잠식)는 결측(팀원 결정, Ken French OP 포함 조건)
-    equity = equity_asof(root, config)
+    equity = equity_asof(root, config, final=include_test)
     eq = equity.reindex(acc.index)
     feats['rmw'] = acc.op_income / eq.where(eq.gt(0))
     feats.update(industry_features(acc, cap_at))
@@ -417,14 +515,15 @@ def build_base(root: Path, config: dict, *, statements: pd.DataFrame | None = No
     m['breadth'] = e['return'].gt(0).groupby(e.month).mean().reindex(months)
     out = out.merge(m.rename_axis('base_month').reset_index(), on='base_month', how='left')
 
-    out = add_reasons(out, dm, acc, equity)
+    out = add_reasons(out, dm, acc, equity, _long(dy_why, 'dy_why'))
     record = {'rows': int(len(out)), 'base_months': [first, last], 'stocks': int(out.stock_id.nunique()),
-              'checks': checks(out, dm, mkt, lvl, ret, acc, stmts), 'industry': fin_record,
+              'checks': checks(out, dm, mkt, lvl, ret, acc, stmts), 'industry': fin_record, 'dividends': dividend_record,
               'inputs_sha256': input_hashes(root, config, include_test=include_test)}
     return out.sort_values(['stock_id', 'base_month']).reset_index(drop=True), record
 
 
-def add_reasons(out: pd.DataFrame, dm: pd.DataFrame, acc: pd.DataFrame, equity: pd.Series | None = None) -> pd.DataFrame:
+def add_reasons(out: pd.DataFrame, dm: pd.DataFrame, acc: pd.DataFrame, equity: pd.Series | None = None,
+                dy_why: pd.Series | None = None) -> pd.DataFrame:
     """값이 없을 때 이유(간단 분류). 연도별 가용률은 base_analysis에서 본다."""
     keys = pd.MultiIndex.from_frame(out[['stock_id', 'base_month']])
     eq = (equity.reindex(keys) if equity is not None else pd.Series(np.nan, index=keys)).to_numpy()
@@ -434,10 +533,13 @@ def add_reasons(out: pd.DataFrame, dm: pd.DataFrame, acc: pd.DataFrame, equity: 
     accr = acc.acc_reason.reindex(keys).to_numpy()
     has = {c: acc[c].reindex(keys).notna().to_numpy() for c in set(NUMERATOR.values())}
     finv = acc.financial.astype('boolean').reindex(keys).fillna(False).to_numpy(dtype=bool)
+    finu = (acc.financial.isna() & acc.acc_reason.isna()).reindex(keys).fillna(False).to_numpy(dtype=bool)   # 모름(None)
     seen = keys.isin(acc.index)
     for name in FEATURES:
         r = np.full(len(out), None, dtype=object)
         miss = out[name].isna().to_numpy()
+        if name == 'dy' and dy_why is not None:
+            r = np.where(miss, dy_why.rename_axis(['stock_id', 'base_month']).reindex(keys).to_numpy(), None)
         if name in DAILY_FEATURES:
             r[miss & pd.isna(td)] = 'no_marcap_rows'
             r[miss & (td == 0)] = 'no_trading_day'
@@ -446,6 +548,7 @@ def add_reasons(out: pd.DataFrame, dm: pd.DataFrame, acc: pd.DataFrame, equity: 
             r[miss & ~seen] = 'no_public_annual_statement'
             if name in FINANCIAL_EXCLUDED:
                 r[miss & seen & finv & (accr != 'expired_18m')] = 'financial_industry'
+                r[miss & seen & finu & pd.isna(r) & (accr != 'expired_18m')] = 'industry_unknown'
             value = has[NUMERATOR[name]]
             r[miss & seen & pd.isna(r) & ~value & (accr != 'expired_18m')] = 'value_missing'
             if name == 'rmw':   # 분자가 있는데 빠졌으면 분모(B/M 자기자본) 이유
@@ -483,8 +586,10 @@ def checks(out, dm, mkt, lvl, ret, acc, stmts) -> dict:
 
 def input_hashes(root: Path, config: dict, *, include_test: bool = False) -> dict:
     cfg = config['BASE_FEATURES']['inputs']
-    files = [config['PATHS']['panel'], config['PATHS']['trading_days'], config['PATHS']['asof'], cfg['kospi_index_csv']]
-    roles = ['total_return', 'industry_static', 'industry_hist', *[f'flows_{k}' for k in cfg['flows_xlsx']]]
+    from src import periods
+    files = [periods.table_path(config, k, final=include_test).as_posix() for k in ('panel', 'trading_days', 'asof')]
+    files += [kospi_index_file(root, config["BASE_FEATURES"]).relative_to(root).as_posix()]
+    roles = ['industry_hist', *[f'flows_{k}' for k in cfg['flows_xlsx']]]   # 11-28: KSIC Static(A)·DataGuide 수익률(F) 안 씀
     files += [p.relative_to(root).as_posix() for r in roles for p in dataguide_files.paths(root, r, include_test=include_test)]
     return {f: sha256(root / f) for f in files}
 
@@ -492,8 +597,10 @@ def input_hashes(root: Path, config: dict, *, include_test: bool = False) -> dic
 def ensure_base(root: Path, config: dict, *, execute: bool = False, statements: pd.DataFrame | None = None, log=print,
                 include_test: bool = False) -> dict:
     root = Path(root)
+    from src import periods
     out, record = build_base(root, config, statements=statements, include_test=include_test)
-    target = root / config['PATHS']['base_features']
+    output = periods.table_path(config, 'base_features', final=include_test)
+    target = root / output
     if execute:
         target.parent.mkdir(parents=True, exist_ok=True)
         out.to_parquet(target, index=False)
@@ -501,7 +608,7 @@ def ensure_base(root: Path, config: dict, *, execute: bool = False, statements: 
         record['output_sha256'] = sha256(target)
     else:
         record['status'] = 'DRY_RUN_NOT_WRITTEN'
-    record['output'] = config['PATHS']['base_features']
+    record['output'] = output.as_posix()
     log(f"base features {record['status']}: {record['rows']:,}행, 종목 {record['stocks']:,}")
     return record
 
@@ -510,10 +617,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description='기본 피처(data/processed/base_features.parquet)')
     ap.add_argument('--config', default='config/experiment.yaml')
     ap.add_argument('--execute', action='store_true')
+    ap.add_argument('--final', action='store_true', help='전체 기간(src.periods) → DATA_PERIOD.final_dir/base_features.parquet')
     a = ap.parse_args(argv)
     root = Path.cwd()
     config = yaml.safe_load((root / a.config).read_text(encoding='utf-8'))
-    print(json.dumps(ensure_base(root, config, execute=a.execute), ensure_ascii=False, indent=2, default=str))
+    print(json.dumps(ensure_base(root, config, execute=a.execute, include_test=a.final), ensure_ascii=False, indent=2, default=str))
 
 
 if __name__ == '__main__':

@@ -61,7 +61,7 @@ MISSING = {"no_manifest_record", "failed_response", "missing_file", "deleted_on_
 # Originals deleted on purpose in an approved cleanup (path, bytes, sha256). A recorded file that is gone and
 # listed here with the same hash is requested again, into the same run folder; any other vanished file stays
 # a source_integrity_failure.
-DELETION_LEDGERS = (Path("outputs/collection/CLEANUP/20261104T070459/deleted_raw.csv"),)
+DELETION_LEDGERS = (Path("outputs/run_id/CLEANUP/20261104T070459/deleted_raw.csv"),)
 
 
 def deletion_ledger(root: Path) -> dict[str, str]:

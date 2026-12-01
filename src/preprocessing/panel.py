@@ -9,6 +9,9 @@ import re
 if TYPE_CHECKING:
     from pandas import DataFrame
 
+# 목표월·수익률 상한. 개발은 2021-12(테스트 차단). 최종 예측 단계만 model_test.final_scope()가 블록 안에서 넓힌다(2026-11-29).
+TARGET_LAST_MONTH = "2021-12"
+
 
 def normalize_stock_id(values: Sequence[str]) -> Sequence[str]:
     """종목코드 문자열 열 -> 앞자리 0 보존 6자리 문자열 열을 반환한다.
@@ -64,8 +67,8 @@ def attach_target_month(features: DataFrame) -> DataFrame:
     normalize_stock_id(features.stock_id.tolist())
     normalize_month(features.base_month.tolist())
     target = (pd.PeriodIndex(features.base_month, freq="M") + 1).astype(str)
-    if not pd.Series(target).between("2001-01", "2021-12").all():
-        raise PermissionError("training_target_month_only: 2001-01..2021-12")
+    if not pd.Series(target).between("2001-01", TARGET_LAST_MONTH).all():
+        raise PermissionError(f"training_target_month_only: 2001-01..{TARGET_LAST_MONTH}")
     if "target_month" in features and not (features.target_month.to_numpy() == target).all():
         raise ValueError("target_must_be_next_calendar_month")
     out = features.copy()
@@ -81,7 +84,7 @@ def join_training_targets(features: DataFrame, returns: DataFrame) -> DataFrame:
     enforce_unique_stock_month(returns, month_column="month")
     normalize_stock_id(returns.stock_id.tolist())
     normalize_month(returns.month.tolist())
-    if not returns.month.between("2000-01", "2021-12").all():
+    if not returns.month.between("2000-01", TARGET_LAST_MONTH).all():
         raise PermissionError("development_returns_only")
     if returns.attrs.get("units", {}).get("return") != "decimal":
         raise ValueError("return_unit_must_be_decimal")

@@ -131,18 +131,109 @@ class AccountingTests(unittest.TestCase):
 
 
 class IndustryTests(unittest.TestCase):
-    FIN = {'static_k': {'000001', '000002'},
-           'hist': {'000001': [('2017-12', False), ('2018-12', True), ('2020-12', True)]}}   # 2019-12 Hist. 빈칸
+    FIN = {'hist': {'000001': [('2017-12', False), ('2018-12', True), ('2020-12', True)],   # 2019-12 Hist. 빈칸
+                    '000003': [('2019-12', True)]}}
 
     def test_financial_rule(self):
+        """11-28 결정 A + 11-29 재검토: 그해 Hist.만 보고, 그 결산월까지 기록이 없으면 모름(None)."""
         f = lambda s, m: base.is_financial(self.FIN, s, m)
-        self.assertFalse(f('000001', '2017-12'))          # K이지만 그 해 Hist. 비금융(지주 전환 전)
+        self.assertFalse(f('000001', '2017-12'))          # 그 해 Hist. 비금융(지주 전환 전)
         self.assertTrue(f('000001', '2018-12'))
         self.assertTrue(f('000001', '2019-12'))           # Hist. 빈칸 → 이전 결산 값
-        self.assertTrue(f('000001', '2016-12'))           # 이전 값도 없음 → Static K
-        self.assertTrue(f('000002', '2010-12'))           # Hist. 전혀 없음 → Static K
-        self.assertFalse(f('000003', '2019-12'))          # K 아님(Hist.가 금융이어도 판정에 안 씀)
+        self.assertIsNone(f('000001', '2016-12'))         # 그때까지 기록 없음 → 모름(나중 기록은 안 봄)
+        self.assertIsNone(f('000002', '2010-12'))         # Hist. 전혀 없음 → 모름
+        self.assertTrue(f('000003', '2019-12'))           # 그 해 Hist. 금융(예: 지주회사) → 금융
         self.assertFalse(base.is_financial(None, '000001', '2019-12'))
+
+    def test_financial_rule_ignores_later_records(self):
+        """재검토 기준: 결산월 뒤의 업종 기록을 넣거나 빼도 그 결산월 판정이 같다."""
+        for later in ([('2011-12', True)], [('2011-12', False)], []):
+            fin = {'hist': {'000005': later}}
+            self.assertIsNone(base.is_financial(fin, '000005', '2010-12'))
+        fin = {'hist': {'000005': [('2009-12', False)]}}
+        for later in ([('2011-12', True)], []):
+            fin2 = {'hist': {'000005': [('2009-12', False)] + later}}
+            self.assertEqual(base.is_financial(fin2, '000005', '2010-12'), base.is_financial(fin, '000005', '2010-12'))
+
+    MONTHS = pd.period_range('2016-01', '2021-12', freq='M').astype(str)
+
+    def _sum(self, D, reports, months=None):
+        months = self.MONTHS if months is None else months
+        last = pd.Series([pd.Period(m, 'M').to_timestamp(how='end').normalize() for m in months], index=months)
+        E = base.latest_report_end(D.index, D.columns, pd.DataFrame(reports, columns=['stock_code', 'month', 'available_month']))
+        return base.dividend_sum_to_report(D, E, last)
+
+    def _zeros(self):
+        return pd.DataFrame(0.0, index=pd.Index(self.MONTHS, name='month'), columns=['000001'])
+
+    def test_dividend_contribution_formula_keeps_small_and_negative(self):
+        idx = ['2020-01', '2020-02']
+        w = lambda a, b: pd.DataFrame({'a': [a, b]}, index=idx)
+        D = base.dividend_contribution(w(0.0, 0.05), w(0.0, 0.03), w(100.0, 90.0))
+        self.assertTrue(np.isnan(D.loc['2020-01', 'a']))                       # 전월 말 시가총액 없음 → 결측
+        self.assertAlmostEqual(D.loc['2020-02', 'a'], 2.0)                     # 0.02 × 100(전월 말)
+        self.assertAlmostEqual(base.dividend_contribution(w(0.0, 0.0299), w(0.0, 0.03), w(100.0, 90.0)).loc['2020-02', 'a'], -0.01)
+
+    def test_dividend_filing_month_moves_between_march_and_april(self):
+        """공시가 3월↔4월로 옮겨도 직전 1년치가 한 번만 들어간다(이전 규칙은 0 또는 2년치)."""
+        D = self._zeros()
+        D.loc[['2016-12', '2017-12', '2018-12', '2019-12'], '000001'] = 10.0
+        for avail in (['2017-03', '2018-04', '2019-03', '2020-04'], ['2017-04', '2018-03', '2019-04', '2020-03']):
+            s, _ = self._sum(D, [('000001', f'{y}-12', a) for y, a in zip((2016, 2017, 2018, 2019), avail)])
+            self.assertTrue(s.loc[avail[0]:'2021-06', '000001'].eq(10.0).all(), avail)
+
+    def test_dividend_stop_updates_with_zero_report(self):
+        """무배당 보고서가 나오면 옛 배당이 남지 않는다."""
+        D = self._zeros()
+        D.loc['2017-12', '000001'] = 10.0
+        s, _ = self._sum(D, [('000001', '2017-12', '2018-03'), ('000001', '2018-12', '2019-03')])
+        self.assertEqual(s.loc['2019-02', '000001'], 10.0)
+        self.assertEqual(s.loc['2019-03', '000001'], 0.0)
+
+    def test_dividend_interim_and_special_all_included(self):
+        D = self._zeros()
+        D.loc['2017-12', '000001'], D.loc['2018-06', '000001'], D.loc['2018-09', '000001'] = 10.0, 5.0, 3.0
+        s, _ = self._sum(D, [('000001', '2017-12', '2018-03'), ('000001', '2018-03', '2018-05'), ('000001', '2018-06', '2018-08'),
+                             ('000001', '2018-09', '2018-11')])
+        self.assertEqual(s.loc[['2018-03', '2018-07', '2018-08', '2018-10', '2018-11'], '000001'].tolist(), [10, 10, 15, 15, 18])
+
+    def test_dividend_missing_is_not_zero(self):
+        D = self._zeros()
+        D.loc['2017-05', '000001'] = np.nan
+        s, why = self._sum(D, [('000001', '2017-12', '2018-03'), ('000001', '2018-06', '2018-08')])
+        self.assertTrue(np.isnan(s.loc['2018-02', '000001']))
+        self.assertEqual(why.loc['2018-02', '000001'], 'no_public_periodic_report')
+        self.assertTrue(np.isnan(s.loc['2018-03', '000001']))                  # 창 2017-01~2017-12 안에 결측
+        self.assertEqual(why.loc['2018-03', '000001'], 'dividend_window_missing')
+        self.assertEqual(s.loc['2018-08', '000001'], 0.0)                      # 창 2017-07~2018-06, 실제 0
+        s2, why2 = self._sum(self._zeros(), [('000001', '2017-12', None)])     # 공시월 없음
+        self.assertTrue(s2['000001'].isna().all() and why2['000001'].eq('no_public_periodic_report').all())
+
+    def test_dividend_expiry_boundary_18_months(self):
+        s, why = self._sum(self._zeros(), [('000001', '2017-12', '2018-03')])
+        self.assertEqual(s.loc['2019-06', '000001'], 0.0)                      # 2017-12 + 18개월 = 2019-06 말까지
+        self.assertTrue(np.isnan(s.loc['2019-07', '000001']))
+        self.assertEqual(why.loc['2019-07', '000001'], 'report_expired_18m')
+
+    def test_dividend_late_old_report_does_not_move_back(self):
+        """늦게 공시된 옛 기간 보고서는 E를 뒤로 돌리지 않는다(보고서 순서와 무관)."""
+        D = self._zeros()
+        D.loc['2018-02', '000001'] = 7.0
+        reports = [('000001', '2018-03', '2018-05'), ('000001', '2017-12', '2018-09')]
+        for r in (reports, reports[::-1]):
+            self.assertEqual(self._sum(D, r)[0].loc['2018-09', '000001'], 7.0)
+
+    def test_dividend_ignores_reports_published_later_and_future_returns(self):
+        """t 뒤에 공시된 보고서·t 뒤 배당 자료를 넣거나 빼도 t월 값이 같다."""
+        D = self._zeros()
+        D.loc['2018-06', '000001'] = 5.0
+        rep = [('000001', '2018-06', '2018-08')]
+        a = self._sum(D, rep)[0]
+        b = self._sum(D, rep + [('000001', '2018-12', '2019-03'), ('000001', '2018-03', '2019-04')])[0]
+        pd.testing.assert_frame_equal(a.loc[:'2019-02'], b.loc[:'2019-02'])
+        D2 = D.copy()
+        D2.loc['2019-01':, '000001'] = np.nan
+        pd.testing.assert_frame_equal(a.loc[:'2018-12'], self._sum(D2, rep)[0].loc[:'2018-12'])
 
     def _acc(self):
         st = pd.DataFrame({'code': 'A000001', 'stock_code': '000001', 'fy': ['2017', '2018'], 'month': ['2017-12', '2018-12'],
