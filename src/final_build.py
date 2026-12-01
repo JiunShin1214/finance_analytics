@@ -11,7 +11,7 @@
    outputs/final/run.json에 기록한다. --execute가 없으면 _staging에 만든 표와 비교 결과만 남긴다.
 예측(⑩)은 모델 고정 뒤에 붙인다.
 
-실행: python -m src.final_build              (만들고 비교만, data/final은 그대로. 약 40분)
+실행: python -m src.final_build              (만들고 비교만, data/final은 그대로. 약 20분)
       python -m src.final_build --execute    (통과하면 data/final 교체)
 """
 from __future__ import annotations
@@ -163,6 +163,13 @@ def build_all(root: Path, config: dict, log=print) -> dict:
     return steps
 
 
+def without_blank_month(panel: pd.DataFrame) -> pd.DataFrame:
+    """CSV보다 한 달 뒤까지 둔 빈 달(src.periods, 그 달을 예측하기 위한 자리)을 뺀 패널. 다음 자료가 들어오면 채워질 달이라 과거 값이 아니다."""
+    last = panel["month"].eq(panel["month"].max())
+    blank = panel.loc[last, ["return", "market_cap"]].isna().all(axis=None)
+    return panel[~last] if blank else panel
+
+
 def check_history(root: Path, config: dict) -> dict:
     """_staging 표를 학습용 표(예외 허용)·이전 최종 표(예외 없음)와 비교."""
     c = staged_config(config)
@@ -180,7 +187,8 @@ def check_history(root: Path, config: dict) -> dict:
                else {"skipped": "development_table_missing", "path": dev.as_posix(), "violations": {}}}
         previous = root / periods.table_path(config, name, final=True)
         if previous.is_file():
-            res["vs_previous_final"] = compare(name, pd.read_parquet(previous), new, [])
+            old = pd.read_parquet(previous)
+            res["vs_previous_final"] = compare(name, without_blank_month(old) if name == "panel" else old, new, [])
         out[name] = res
     return out
 

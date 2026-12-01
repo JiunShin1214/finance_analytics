@@ -36,6 +36,14 @@ class RobustnessTests(unittest.TestCase):
         f.loc[second, 'stock_id'] = ['x' + s for s in f.loc[second, 'stock_id']]
         self.assertAlmostEqual(fr.traded_weights(f, 9, 'EW').iloc[1], 2.0)   # 모두 팔고 모두 삼
 
+    def test_drift_drops_missing_returns_like_the_performance(self):
+        f = _formed()
+        first = f.index[f.decile.eq(9) & f.target_month.eq(f.target_month.min())]
+        f['y'] = 0.05
+        f.loc[first[0], 'y'] = np.nan                                # 빈 종목은 보유하지 않은 것으로, 남은 비중을 1로
+        n = len(first)
+        self.assertAlmostEqual(fr.traded_weights(f, 9, 'EW').iloc[1], 2.0 / n)    # 빈 종목을 다시 사고(1/n), 나머지를 (1/(n−1) − 1/n)씩 팜
+
     def test_cost_is_subtracted(self):
         f = _formed(months=('2020-02', '2020-03', '2020-04', '2020-05', '2020-06'))
         c = fr.costs(f)['EW']

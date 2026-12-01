@@ -20,11 +20,11 @@ from src.preprocessing.panel import (
 
 
 def _approved_sources(root: Path, config: Config, periods: Sequence[str], *,
-                      final: bool = False) -> list[tuple[str, str, Path]]:
+                      final: bool = False, added: Mapping[str, tuple[str, str]] | None = None) -> list[tuple[str, str, Path]]:
     """전체 요청을 preflight한다. 내용 open 없이 기간·명시 경로·링크 우회를 검사한다.
 
-    final=False(기본)면 개발 묶음만 허용한다. final=True(최종 표, src.periods)일 때만 테스트 묶음을 연다."""
-    allowed = PROVIDED_MONTHS if final else DEVELOPMENT_MONTHS
+    final=False(기본)면 개발 묶음만 허용한다. final=True(최종 표, src.periods)일 때만 테스트 묶음과 더 들어온 묶음(added)을 연다."""
+    allowed = {**PROVIDED_MONTHS, **(added or {})} if final else DEVELOPMENT_MONTHS
     if (not periods or len(set(periods)) != len(periods)
             or any(p not in allowed for p in periods)):
         raise PermissionError("only warmup_2000 and train_2001_2021 are allowed")
@@ -32,6 +32,8 @@ def _approved_sources(root: Path, config: Config, periods: Sequence[str], *,
     if (not isinstance(manifest, Mapping) or not set(DEVELOPMENT_MONTHS) <= set(manifest)
             or not set(manifest) <= set(PROVIDED_MONTHS)):
         raise PermissionError("unverified development input manifest")
+    if final and added:
+        manifest = {**manifest, **{g: {v: f"data/raw/{g}__{v}.csv" for v in WIDE_VARIABLE_COLUMNS} for g in added}}
     root = root.resolve()
     if not root.is_dir():
         raise PermissionError("path must be the project root, not an arbitrary CSV")
@@ -53,7 +55,7 @@ def _approved_sources(root: Path, config: Config, periods: Sequence[str], *,
     return sources
 
 
-def _read_wide_csv(source: Path, period: str, variable: str) -> tuple[DataFrame, list[str], dict]:
+def _read_wide_csv(source: Path, period: str, variable: str, span: tuple[str, str]) -> tuple[DataFrame, list[str], dict]:
     # 호출자는 전체 manifest preflight가 끝난 load_panel_contract뿐이다.
     with source.open("r", encoding="utf-8-sig", newline="") as stream:
         reader = csv.reader(stream, strict=True)
@@ -70,8 +72,7 @@ def _read_wide_csv(source: Path, period: str, variable: str) -> tuple[DataFrame,
     months = list(normalize_month([row[0] for row in rows]))
     if len(set(months)) != len(months):
         raise ValueError(f"{source.name}: duplicate months")
-    start, end = PROVIDED_MONTHS[period]
-    expected = pd.period_range(start, end, freq="M").astype(str).tolist()
+    expected = pd.period_range(*span, freq="M").astype(str).tolist()
     if months != expected:
         raise ValueError(f"{source.name}: missing, unordered or out-of-scope months")
     raw = pd.DataFrame([row[1:] for row in rows], columns=stocks, index=months, dtype=object)
@@ -106,14 +107,17 @@ def _read_wide_csv(source: Path, period: str, variable: str) -> tuple[DataFrame,
 def load_panel_contract(
     path: Path, *, column_mapping: Mapping[str, str | None], config: Config,
     periods: Sequence[str] = tuple(DEVELOPMENT_MONTHS), final: bool = False,
+    added: Mapping[str, tuple[str, str]] | None = None, end: str | None = None,
 ) -> DataFrame:
     """프로젝트 루트 + 명시 wide manifest -> stock_id/month 관측 패널(메모리).
 
     path는 CSV 한 개가 아닌 프로젝트 루트다. periods는 개발기간만 허용한다(final=True면 테스트 묶음도, 최종 표 전용).
+    added는 더 들어온 묶음의 (첫 달, 마지막 달)(src.periods), end가 CSV 끝보다 뒤면 값이 빈 달을 붙인다(그 달을 예측하기 위한 자리).
     모든 요청 경로를 첫 파일 open 전에 검사한다. 목표/특징/표본은 만들지 않는다.
     eligible는 원천 부재로 미확인 결측이며 추론/학습 적격성을 인증하지 않는다.
     """
-    sources = _approved_sources(Path(path), config, periods, final=final)
+    sources = _approved_sources(Path(path), config, periods, final=final, added=added)
+    spans = {**PROVIDED_MONTHS, **(added or {})}
     expected_mapping = {field: variable for variable, field in WIDE_VARIABLE_COLUMNS.items()}
     expected_mapping.update(stock_id="stock_id", month="month", eligible=None)
     if dict(column_mapping) != expected_mapping:
@@ -130,7 +134,7 @@ def load_panel_contract(
         for declared_period, variable, source in sources:
             if declared_period != period:
                 continue
-            wide, stocks, audit = _read_wide_csv(source, period, variable)
+            wide, stocks, audit = _read_wide_csv(source, period, variable, spans[period])
             if reference_stocks is None:
                 reference_stocks = stocks
             if stocks != reference_stocks:
@@ -145,7 +149,13 @@ def load_panel_contract(
         observed["eligible"] = pd.Series(pd.NA, index=observed.index, dtype="boolean")
         panels.append(observed.loc[:, WIDE_PANEL_COLUMNS])
     result = pd.concat(panels, ignore_index=True)
-    last = max(PROVIDED_MONTHS[p][1] for p in periods) if final else DEVELOPMENT_MONTHS["train_2001_2021"][1]
+    last = max(spans[p][1] for p in periods) if final else DEVELOPMENT_MONTHS["train_2001_2021"][1]
+    if final and end and end > last:
+        months = pd.period_range(last, end, freq="M").astype(str).tolist()[1:]
+        blank = pd.DataFrame({"stock_id": np.tile(reference_stocks, len(months)), "month": np.repeat(months, len(reference_stocks))})
+        blank = blank.reindex(columns=list(WIDE_PANEL_COLUMNS))
+        result = pd.concat([result, blank.astype({c: t for c, t in result.dtypes.items() if c not in ("stock_id", "month")})], ignore_index=True)
+        last = end
     validate_input_schema(result, contract_name="panel", config=config, last_month=last)
     result.attrs.update(input_audit=audits, units=dict(NUMERIC_PANEL_UNITS),
                         stock_columns=tuple(reference_stocks), eligibility_status="unverified")

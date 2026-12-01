@@ -1,0 +1,134 @@
+# 전체 과정의 단계 목록(src/run_pipeline.py가 읽는다). 위에서 아래로 실행한다.
+# 분석 설정(기간·입력·후보·최종 모델)은 config/experiment.yaml에 있고 여기에는 실행 순서만 둔다.
+#   minutes   예상 시간(분, 노트북 i7-8565U·메모리 16GB·CPU에서 잰 값)
+#   commands  python -m 뒤에 붙는 명령(차례로)
+#   requires  있어야 하는 파일·폴더. 없으면 이유를 적고 건너뛴다
+#   uses_test 2022년 이후 자료를 쓰는가. 모델 선정(1~7)은 모두 false여야 한다
+# {run} 실행 이름, {validation} 검증 결과 폴더, {predict} 최근 예측 폴더, {out} 분석 폴더
+
+run: v7
+validation: outputs/model_results/jiun/*_main_{run}_xgb_pairwise_basefeat
+predict: outputs/final/predict/*
+out: outputs/analysis/{run}
+
+presets:
+  predict: [final_tables, predict, summary]                  # 저장된 모델로 예측만
+  reproduce: [final_tables, train, predict, summary]         # 다시 학습해 저장된 모델과 같은지 보고 예측
+  selection: [models, inputs, tuning, contribution, select]  # 모델을 고르는 과정만
+
+steps:
+- name: dev_tables
+  what: "1 학습용 표: 2000~2021년 원자료 → 패널·적격성·자기자본 시점·H1·H3·기본 피처"
+  minutes: 35
+  commands:
+  - src.pipeline --stage ingest --execute
+  - src.preprocessing.equity_asof --execute
+  - src.pipeline --stage features --execute
+  - src.pipeline --stage base-features --execute
+  requires: [data/raw/train_2001_2021__adjusted_monthly_return.csv, data/raw/marcap/marcap-2021.parquet, data/interim/dart_filings.parquet, data/interim/dart_equity_facts.parquet]
+  uses_test: false
+- name: hypothesis
+  what: "2 가설 검정: 가설 4개의 월별 IC·회귀(모델을 쓰지 않음)"
+  minutes: 2
+  commands: ["src.evaluation.hypothesis_tests {out}/hypothesis.json"]
+  requires: [data/processed/h1.parquet, data/processed/h3.parquet, data/processed/h2.parquet, data/raw/external_data/Korea_Overall_EPU.xlsx]
+  uses_test: false
+- name: models
+  what: "3 baseline·모델 비교: 선형(OLS·Ridge·Huber) → 트리 회귀 → 순위 모델을 같은 16 Fold에서"
+  minutes: 80
+  commands: ["src.evaluation.tuning models --run {run} --execute"]
+  requires: [data/processed/base_features.parquet, data/processed/h2.parquet, data/processed/h4_epu_current.parquet]
+  uses_test: false
+- name: inputs
+  what: "4 입력 선택: 순위 모델 3개 × 입력 5개(H2가 든 2개는 보기만)"
+  minutes: 138
+  commands: ["src.evaluation.tuning inputs --run {run} --execute"]
+  requires: [data/processed/base_features.parquet, data/processed/h2.parquet, data/processed/h4_epu_current.parquet]
+  uses_test: false
+- name: tuning
+  what: "5 튜닝: 학습률·트리 수(104분) → L2·잎·추출(323분) → 시드 5개 비교(104분)"
+  minutes: 531
+  commands: ["src.evaluation.tuning grid --run {run} --execute", "src.evaluation.tuning options --run {run} --execute", "src.evaluation.tuning seeds --run {run} --execute"]
+  requires: ["outputs/tuning/{run}/inputs.json"]
+  uses_test: false
+- name: contribution
+  what: "6 가설별 기여(72분)와 학습 창 비교(18분): 고른 설정 그대로"
+  minutes: 90
+  commands: ["src.evaluation.tuning contribution --run {run} --execute", "src.evaluation.tuning windows --run {run} --execute"]
+  requires: ["outputs/tuning/{run}/seeds.json"]
+  uses_test: false
+- name: select
+  what: "7 최종 선정: 고른 설정과 고정한 최종 모델(config FINAL_MODEL)이 같은지. 다르면 멈춤"
+  minutes: 1
+  commands: ["src.evaluation.tuning check --run {run}"]
+  requires: ["outputs/tuning/{run}/seeds.json", "outputs/tuning/{run}/windows.json"]
+  uses_test: false
+- name: missing_fill
+  what: "8 결측 채움 방법 비교: 최종 설정으로 4가지(0 채움·NaN·표시 열·평균)"
+  minutes: 75
+  commands: ["src.evaluation.missing_fill_check {out}/missing_fill"]
+  requires: [data/processed/base_features.parquet]
+  uses_test: false
+- name: validation
+  what: "9 검증 예측: 고정한 설정으로 16 Fold의 예측·모델·SHAP. 튜닝 때의 IC와 같은지 확인"
+  minutes: 48
+  commands: ["src.evaluation.final_validation main_{run} --execute"]
+  requires: [data/processed/base_features.parquet, "outputs/tuning/{run}/contribution.json"]
+  uses_test: false
+- name: final_tables
+  what: "10 최종 표: 2000년부터 자료 끝까지 10개(새 자료를 넣으면 자동으로 늘어남). 과거 값이 이전 표와 다르면 멈춤"
+  minutes: 20
+  commands: [src.final_build --execute]
+  requires: [data/raw/test_2022_2025__adjusted_monthly_return.csv, data/raw/marcap/marcap-2025.parquet, data/interim/dart_filings.parquet, data/interim/dart_equity_facts.parquet]
+  uses_test: true
+- name: train
+  what: "11 최종 학습: 2001~2020 학습, 2021로 H3 감쇠계수. 저장된 모델이 있으면 같은지 확인만"
+  minutes: 8
+  commands: [src.final_predict train --execute --sets base base+h1 base+h3 base+h1+h3 base+h1+h3+h4]
+  requires: [data/final/base_features.parquet]
+  uses_test: false
+- name: predict
+  what: "12 예측: 고정한 모델로 2022-01~2025-12(자료가 있으면 2026-01~06). 학습하지 않음"
+  minutes: 3
+  commands: [src.final_predict predict --execute --sets base base+h1 base+h3 base+h1+h3 base+h1+h3+h4]
+  requires: [data/final/base_features.parquet, models/final/xgb_pairwise__base_h1_h3_h4.ubj]
+  uses_test: true
+- name: analysis
+  what: "13 분석: 성과·금리 국면·크기·포트폴리오·요인·학습 없는 점수·SHAP 그림, 부트스트랩·거래비용"
+  minutes: 20
+  commands: ["src.evaluation.final_analysis {validation} {predict} {out}", "src.evaluation.final_robustness light {validation} {predict} {out}"]
+  requires: ["{validation}", "{predict}", data/final/base_features.parquet]
+  uses_test: true
+- name: robustness
+  what: "14 강건성: 의심 입력(배당·회계·EPU)을 빼고 16 Fold 다시 학습"
+  minutes: 60
+  commands: ["src.evaluation.final_robustness drop {validation} {predict} {out}"]
+  requires: ["{validation}", "{predict}"]
+  uses_test: false
+- name: leak_checks
+  what: "15 누수 점검: 재무 시작일(8분), 학습·검증·테스트 분리(25분), 정답 섞기·한 달 늦추기(57분)"
+  minutes: 90
+  commands: ["src.evaluation.final_leak_check annual {out}", "src.evaluation.final_leak_check procedure {out} {validation}", "src.evaluation.final_leak_check labels {out}"]
+  requires: ["{validation}", data/final/base_features.parquet, models/final/xgb_pairwise__base_h1_h3_h4.ubj]
+  uses_test: true
+- name: leak_truncation
+  what: "16 이후 자료 차단: 기준월 뒤의 자료를 지우고 표를 다시 만들어 값이 같은지(3개 기준월)"
+  minutes: 115
+  commands: ["src.evaluation.final_leak_check truncation {out} 2019-06 2023-06 2024-09"]
+  requires: [data/final/base_features.parquet]
+  uses_test: true
+- name: summary
+  what: "17 실행 요약: 환경, 입력·모델·예측 해시, 고른 설정, 검증·테스트 IC → outputs/final/run_summary.json"
+  minutes: 1
+  commands: []
+  requires: []
+  uses_test: true
+
+# 팀원 실험: 팀원이 commands와 requires를 채운다(README 12절). 비어 있으면 건너뛴다. 결과는 outputs/model_results/<이름>/monthly_ic.csv
+team:
+  h2: {commands: [], requires: []}
+  h4: {commands: [], requires: []}
+  mlp: {commands: [], requires: []}
+  catboost: {commands: [], requires: []}
+  ebm: {commands: [], requires: []}
+  rank_average: {commands: [], requires: []}

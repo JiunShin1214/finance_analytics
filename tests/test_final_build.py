@@ -4,7 +4,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from src.final_build import compare, violations
+from src.final_build import compare, violations, without_blank_month
 
 RULES = [
     {"name": "elig", "only": "missing_to_false", "tables": {"t": ["eligible"]}},
@@ -44,6 +44,14 @@ class CompareTests(unittest.TestCase):
         r = compare("t", table(), new, RULES)
         self.assertEqual(r["violations"], {"eligible": 1, "bm": 2})
         self.assertEqual(len(violations({"t": {"vs_development": r}})), 2)
+
+    def test_month_left_blank_for_prediction_may_be_filled_later(self):
+        old = pd.DataFrame({"stock_id": ["000010"] * 2, "month": ["2026-02", "2026-03"], "return": [0.1, np.nan], "market_cap": [1.0, np.nan]})
+        new = old.assign(**{"return": [0.1, 0.2], "market_cap": [1.0, 2.0]})
+        self.assertEqual(compare("panel", without_blank_month(old), new, [])["violations"], {})
+        self.assertEqual(len(without_blank_month(new)), 2)                          # 값이 있는 마지막 달은 그대로 비교
+        new.loc[0, "return"] = 0.3
+        self.assertEqual(compare("panel", without_blank_month(old), new, [])["violations"], {"return": 1})
 
     def test_missing_rows_stop(self):
         r = compare("t", table(), table().iloc[:3], RULES)

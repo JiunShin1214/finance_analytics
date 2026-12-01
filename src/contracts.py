@@ -51,9 +51,9 @@ TRADING_DAY_COLUMNS = ("month", "last_trading_day")
 # 최종 자기자본 as-of(src.preprocessing.equity_asof, data/interim/asof.parquet)의 실제 열. 키 이름은 stock_code를 유지한다.
 EQUITY_ASOF_COLUMNS = (
     "stock_code", "base_month", "equity", "tier", "statement_month", "statement_date", "source", "rcept_no", "rcept_dt",
-    "available_month", "expiry_date", "equity_age_months", "possibly_corrected", "market_cap_present", "usable", "reason",
+    "available_month", "expiry_date", "equity_age_months", "market_cap_present", "usable", "reason",
 )
-# DART 원문만으로 만드는 as-of 중간표(dart_extract.join_equity_asof, equity_asof의 DART 전용 보충에 쓰임).
+# DART 원문만으로 만드는 as-of 중간표(dart_extract.join_equity_asof). 2026-11-30부터 최종 as-of 계산에는 쓰지 않는다.
 # 최종 asof.parquet의 열은 EQUITY_ASOF_COLUMNS다. 결측 행도 유지하고 사유를 asof_status/exclusion_reason에 남긴다.
 ASOF_COLUMNS = (
     "stock_id", "base_month", "corp_code", "mapping_status", "mapping_basis",

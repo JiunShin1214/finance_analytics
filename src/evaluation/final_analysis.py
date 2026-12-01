@@ -1,4 +1,4 @@
-"""최종 모델 결과 분석(2026-11-29): 검증 기간(2006~2021, 16 Fold)과 테스트 기간(2022~2025, 고정 모델 한 번)을 같은 방식으로.
+"""최종 모델 결과 분석(2026-11-29): 검증 기간(2006~2021, 16 Fold)과 테스트 기간(2022~2025, 고정 모델)을 같은 방식으로.
 
 입력(읽기만)
 - 검증: XGB pairwise 16 Fold 결과 폴더(monthly_ic.csv, validation_predictions.parquet). 세트 = 기본, +H1, +H3, +H1+H3, 최종.
@@ -14,8 +14,11 @@ Harvey·Liu·Zhu t > 3 표시. 포트폴리오는 기준월 말 시가총액이 
 그 밖은 동결기(목표월 기준, 관례 정의). 기준금리 변경일: 2021년까지 src.h2 공식 표 전사, 2022~2025는 한국은행 공식 표
 (https://www.bok.or.kr/portal/singl/baseRate/list.do?dataSeCd=01&menuNo=200761, 2026-11-29 조회).
 
-실행: python -m src.evaluation.final_analysis <검증 결과 폴더> <테스트 예측 폴더> [출력 폴더]
-출력: report.md + run.json (기본 outputs/run_id/FINAL_ANALYSIS/<시각>/)
+학습 없는 점수: 문헌의 방향대로 순위만 평균한 점수와 피처별 IC를 같은 기간에서 본다(모형이 더하는 몫을 읽기 위해).
+SHAP 그림: 검증 16 Fold의 저장된 SHAP 결과로 중요도·beeswarm·의존도·상호작용(재학습 없음, 약 5분).
+
+실행: python -m src.evaluation.final_analysis <검증 결과 폴더> <테스트 예측 폴더> <출력 폴더>
+출력: report.md, run.json, simple_scores.csv, shap_top.csv, figures/
 """
 from __future__ import annotations
 
@@ -31,12 +34,25 @@ import pandas as pd
 import yaml
 from scipy import stats
 
+from src.evaluation import final_validation as fv
 from src.evaluation import validation_analysis as va
 
 ROOT = Path(__file__).resolve().parents[2]
-SETS = ['base', 'base+h1', 'base+h3', 'base+h1+h3', 'base+h1+h3+h4']
-FINAL = 'base+h1+h3+h4'
+SETS = list(fv.SETS)
+FINAL = fv.final_input_set(fv.load_config())      # config FINAL_MODEL
 STEPS = {'H1': ('base', 'base+h1'), 'H3': ('base', 'base+h3'), 'H4': ('base+h1+h3', 'base+h1+h3+h4')}
+MODEL, LABEL = 'xgb_pairwise', 'XGB pairwise'
+# 학습 없는 점수의 방향(문헌): 변동성·회전율·최대 일수익률·베타·단기 반전·비율 발생액 −, 나머지 +
+SCORE_SIGN = {'ivol': -1, 'sigma': -1, 'max_ret': -1, 'turnover': -1, 'beta': -1, 'str': -1, 'bm': 1, 'ep': 1, 'cfp': 1, 'dy': 1, 'roa': 1,
+        'gpa': 1, 'mom': 1, 'size': 1, 'high52': 1, 'pct_accruals': -1}
+SCORE_SETS = {'저위험 3개(ivol·turnover·max)': ['ivol', 'turnover', 'max_ret'],
+        '가치 3개(bm·ep·cfp)': ['bm', 'ep', 'cfp'],
+        '저위험+가치+배당 7개': ['ivol', 'turnover', 'max_ret', 'bm', 'ep', 'cfp', 'dy'],
+        '회계·배당 없이 시장자료만(ivol·turnover·max·str)': ['ivol', 'turnover', 'max_ret', 'str'],
+        '자기자본·재무·배당·EPU 없이(ivol·sigma·turnover·max·beta·str·mom·high52)':
+            ['ivol', 'sigma', 'turnover', 'max_ret', 'beta', 'str', 'mom', 'high52']}
+SCORE_SINGLES = ('ivol', 'sigma', 'turnover', 'max_ret', 'bm', 'dy', 'ep', 'cfp', 'str', 'mom', 'size')
+SCORE_PERIODS = (('2006-01', '2021-12'), ('2022-01', '2025-12'))
 SHORT_BAN = {'validation': ('2020-03', '2021-05'), 'test': ('2023-11', '2025-03')}
 RATE_EVENTS_2022 = [('2022-01-14', 1.25), ('2022-04-14', 1.50), ('2022-05-26', 1.75), ('2022-07-13', 2.25),
                     ('2022-08-25', 2.50), ('2022-10-12', 3.00), ('2022-11-24', 3.25), ('2023-01-13', 3.50),
@@ -114,18 +130,20 @@ def test_inputs(folder: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
     return pd.DataFrame(ics)[SETS], preds[FINAL][['stock_id', 'target_month', 'y', 'score']]   # y가 빈 행도(구성에 필요)
 
 
-def ic_tests(ics: pd.DataFrame) -> dict:
+def ic_tests(ics: pd.DataFrame, extra_p: dict | None = None) -> dict:
+    """세트별 IC와 가설 기여(IC 차이). Holm은 보정 집합 전체로 계산한다: 검증은 튜닝의 가설별 기여와 같은 네 비교(extra_p = H2의 p),
+    테스트는 H2 자료가 2022년 이후에 없어 세 비교."""
     out = {'sets': {}, 'contrib': {}}
     for s in ics.columns:
         x = ics[s].dropna()
         out['sets'][s] = {**va.nw(x), 'icir': float(x.mean() / x.std(ddof=1)), 'pos_share': float((x > 0).mean()),
                           'median': float(x.median())}
     res = {h: va.nw(ics[b] - ics[a]) for h, (a, b) in STEPS.items()}
-    adj = va.holm({h: r['p'] for h, r in res.items()})
+    adj = va.holm({**{h: r['p'] for h, r in res.items()}, **(extra_p or {})})
     for h in res:
         res[h]['p_holm'] = adj[h]
         res[h]['hlz_t_gt_3'] = abs(res[h]['t']) > 3
-    out['contrib'] = res
+    out['contrib'], out['holm_tests'] = res, [*res, *(extra_p or {})]
     return out
 
 
@@ -172,6 +190,8 @@ def analyse(root: Path, config: dict, vfolder: Path, tfolder: Path) -> dict:
     fin_panel = pd.read_parquet(root / fcfg['PATHS']['panel'], columns=['stock_id', 'month', 'market_cap'])
     factors = {m: va.factor_returns(root, fcfg, missing=m) for m in ('exclude', 'zero')}
     regimes = rate_regimes(tics.index.max())
+    record = fv.tuning_record(root, config, vfolder.name.split('_', 1)[1].split('_xgb')[0])
+    h2_p = {'H2': record['tests']['H2']['p']}          # 튜닝의 네 번째 비교(입력에 H2를 더함). 검증 Holm을 같은 집합으로
     res = {'inputs': {'validation': str(vfolder), 'test': str(tfolder)}, 'validation_prediction_check': vrec}
     for name, ics, pred, panel, (first, last) in (
             ('validation', vics, vpred, dev_panel, ('2001-01', '2021-11')),
@@ -180,7 +200,7 @@ def analyse(root: Path, config: dict, vfolder: Path, tfolder: Path) -> dict:
         cfg = config if name == 'validation' else fcfg
         f = ics[FINAL]
         worst = f.nsmallest(5)
-        res[name] = {'months': [f.index.min(), f.index.max(), int(f.notna().sum())], 'ic': ic_tests(ics),
+        res[name] = {'months': [f.index.min(), f.index.max(), int(f.notna().sum())], 'ic': ic_tests(ics, h2_p if name == 'validation' else None),
                      'yearly_final': yearly(f), 'worst_months': worst.round(4).to_dict(),
                      'rate_regimes': by_regime(f, regimes), 'portfolios': va.portfolios(pred, panel),
                      'factor_alpha': va.factor_alpha(va.portfolio_series(pred, panel), factors['exclude']),
@@ -192,6 +212,97 @@ def analyse(root: Path, config: dict, vfolder: Path, tfolder: Path) -> dict:
     return res
 
 
+def simple_scores(root: Path, config: dict) -> pd.DataFrame:
+    """문헌의 방향대로 순위만 평균한 점수와 피처별 IC(학습 없음). 순위와 점수는 적격 종목 전체에서 정하고 채점할 때만 수익률 없는 행을 뺀다."""
+    final = root / config['DATA_PERIOD']['final_dir']
+    base = pd.read_parquet(final / 'base_features.parquet')
+    h1 = pd.read_parquet(final / 'h1_components.parquet')[['stock_id', 'base_month'] + ['size', 'bm', 'mom']]
+    h3 = pd.read_parquet(final / 'h3.parquet')[['stock_id', 'base_month'] + ['sigma']]
+    p = pd.read_parquet(final / 'panel.parquet', columns=['stock_id', 'month', 'return'])
+    p['base_month'] = (pd.PeriodIndex(p.month, freq='M') - 1).astype(str)
+    d = base[base.eligible.eq(True)].merge(h1, on=['stock_id', 'base_month'], how='left').merge(h3, on=['stock_id', 'base_month'], how='left').merge(p[['stock_id', 'base_month'] + ['return']], on=['stock_id', 'base_month'], how='left')
+    d['month'] = (pd.PeriodIndex(d.base_month, freq='M') + 1).astype(str)
+    R = d.groupby('base_month')[list(SCORE_SIGN)].rank(pct=True).sub(.5).fillna(0)
+    for c, s in SCORE_SIGN.items():
+        R[c] *= s
+
+    def ic(score):
+        g = pd.DataFrame({'m': d.month, 's': score, 'y': d['return']}).dropna(subset=['y'])
+        r = g.groupby('m').apply(lambda x: x.s.rank().corr(x.y.rank()), include_groups=False)
+        out = []
+        for a, b in SCORE_PERIODS:
+            out += [r[a:b].mean(), r[a:b].mean() / r[a:b].std(ddof=1)]
+        return [*out, *(len(r[a:b]) for a, b in SCORE_PERIODS)]
+
+    rows = {n: ic(R[c].mean(axis=1)) for n, c in SCORE_SETS.items()}
+    rows |= {f'단독 {c}': ic(R[c]) for c in SCORE_SINGLES}
+    return pd.DataFrame(rows, index=['검증 IC', '검증 ICIR', '테스트 IC', '테스트 ICIR', 'n1', 'n2']).T
+
+
+def interaction_heatmap(inter: pd.DataFrame, out: Path, top: int = 12) -> Path:
+    """상위 피처 쌍의 평균 |SHAP 상호작용|(16 Fold 행 수 가중)."""
+    from src.evaluation import model_figures as mf, shap_figures as sf
+    d = inter[inter.model.eq(MODEL) & inter.input_set.eq(FINAL)]
+    w = d.assign(v=d.mean_abs * d.rows).groupby(["feature_a", "feature_b"]).v.sum() / \
+        d.groupby(["feature_a", "feature_b"]).rows.sum()
+    mat = w.unstack()
+    mat = mat.combine_first(mat.T)
+    feats = (mat.sum(axis=1)).sort_values(ascending=False).index[:top]
+    arr = mat.loc[feats, feats].to_numpy(dtype=float, copy=True)
+    np.fill_diagonal(arr, np.nan)                            # 대각(주효과)은 빼고 쌍만
+    m = pd.DataFrame(arr, index=feats, columns=feats)
+    plt = mf.plt
+    fig, ax = plt.subplots(figsize=(8.2, 7))
+    im = ax.imshow(m.to_numpy(), cmap=sf.DIVERGING, vmin=0, vmax=np.nanmax(m.to_numpy()))
+    labels = [sf._label(f) for f in feats]
+    ax.set_xticks(range(len(feats)), labels, rotation=60, ha="right")
+    ax.set_yticks(range(len(feats)), labels)
+    ax.grid(False)
+    for i in range(len(feats)):
+        for j in range(len(feats)):
+            if i != j and m.iat[i, j] >= np.nanpercentile(m.to_numpy(), 90):
+                ax.text(j, i, f"{m.iat[i, j]:.4f}", ha="center", va="center", fontsize=6.5, color=mf.INK2)
+    cb = fig.colorbar(im, ax=ax, fraction=0.04, pad=0.02)
+    cb.set_label("평균 |SHAP 상호작용|", color=mf.INK2)
+    cb.outline.set_visible(False)
+    ax.set_title(f"{LABEL}: 피처 쌍 상호작용 (상위 {top}개, 대각 제외)")
+    fig.tight_layout()
+    path = out / "shap_interaction_heatmap_final.png"
+    fig.savefig(path, dpi=160)
+    plt.close(fig)
+    return path
+
+
+def shap_figures(config: dict, run: Path, out: Path) -> None:
+    """검증 16 Fold의 SHAP 그림: 중요도 막대, beeswarm(상위 12), 의존도(상위 4), 상호작용 히트맵(상위 12 쌍)."""
+    from src.evaluation import base_model_runs as bmr, shap_figures as sf
+    from src.features.h3 import compute_h3_sigma_grid
+    fig_dir = out / "figures"
+    fig_dir.mkdir(parents=True, exist_ok=True)
+    values, models = sf.load(run)
+    values = values[values.model.eq(MODEL)]
+    panel = pd.read_parquet(ROOT / config["PATHS"]["panel"], columns=["stock_id", "month", "return", "eligible"])
+    elig = pd.read_parquet(ROOT / config["PATHS"]["eligibility"])
+    grid = compute_h3_sigma_grid(panel, elig)
+    del panel, elig
+    prep = bmr.prepare(ROOT, config, "boosting", input_transform="rank", h3_grid=grid)
+    shap, x = sf.inputs_for(prep, config, values, [m for m in models if m["model"] == MODEL], FINAL)
+    paths = [sf.importance_bar(shap, LABEL, fig_dir, "final"), sf.beeswarm(shap, x, LABEL, fig_dir, "final")]
+    raw = {"mkt_ret", "mkt_ret3", "mkt_vol12", "breadth", "epu_raw", "h4_interaction"}
+    for f in shap.abs().mean().sort_values(ascending=False).index[:4]:
+        if f in raw:   # 값 그대로인 입력은 극단값이 축을 늘려 1~99% 범위 행만 그린다(그림 표시용, 계산 아님)
+            lo, hi = np.nanpercentile(x[f], [1, 99])
+            keep = (x[f] >= lo).to_numpy() & (x[f] <= hi).to_numpy()
+            paths.append(sf.dependence(shap[keep].reset_index(drop=True), x[keep].reset_index(drop=True), f, LABEL, fig_dir,
+                                       "final", xlabel=f"{sf._label(f)} (값 그대로, 1~99% 범위)"))
+        else:
+            paths.append(sf.dependence(shap, x, f, LABEL, fig_dir, "final"))
+    paths.append(interaction_heatmap(pd.read_csv(run / "shap_interactions.csv"), fig_dir))
+    imp = shap.abs().mean().sort_values(ascending=False)
+    (out / "shap_top.csv").write_text(imp.rename("mean_abs_shap").to_csv(), encoding="utf-8")
+    print(f"SHAP 그림 {len(paths)}장")
+
+
 def fmt(x, n=4):
     return '' if x is None or (isinstance(x, float) and math.isnan(x)) else f'{x:.{n}f}'
 
@@ -199,7 +310,7 @@ def fmt(x, n=4):
 def report(res: dict) -> str:
     L = ['# 최종 모델 결과 — 검증 기간과 테스트 기간', '',
          'XGB pairwise, 기본+H1+H3+H4. 검증 = 2006~2021 16 Fold(Fold마다 재학습), 테스트 = 2001~2020 학습·2021 내부 검증으로 '
-         '한 번 고정한 모델의 예측(학습·조정 없음).', '']
+         '고정한 모델의 예측(학습·조정 없음).', '']
     for name, title in (('validation', '검증 기간'), ('test', '테스트 기간')):
         r = res[name]
         L += [f'## {title} (목표월 {r["months"][0]}~{r["months"][1]}, {r["months"][2]}개월)', '',
@@ -207,7 +318,7 @@ def report(res: dict) -> str:
         for s, x in r['ic']['sets'].items():
             L.append(f"| {s} | {fmt(x['mean'])} | {fmt(x['median'])} | {fmt(x['icir'], 2)} | {x['pos_share']:.0%} | "
                      f"{fmt(x['t'], 2)} | {x['p']:.1e} |")
-        L += ['', '### 가설 기여 (세트 차이 월별 IC, NW t, Holm)', '', '| 가설 | 비교 | 평균 차이 | NW t | p | Holm p | t > 3 |',
+        L += ['', f"### 가설 기여 (세트 차이 월별 IC, NW t, Holm {len(r['ic']['holm_tests'])}개: {'·'.join(r['ic']['holm_tests'])})", '', '| 가설 | 비교 | 평균 차이 | NW t | p | Holm p | t > 3 |',
               '|---|---|---|---|---|---|---|']
         for h, x in r['ic']['contrib'].items():
             a, b = STEPS[h]
@@ -253,18 +364,23 @@ def report(res: dict) -> str:
               f"p {h['ic_on_epu']['p']:.3f})",
               f"- EPU 상위 절반 달 모멘텀 IC {fmt(h['high_vs_low_epu']['high_ic'])} vs 하위 {fmt(h['high_vs_low_epu']['low_ic'])} "
               f"(Welch t {h['high_vs_low_epu']['welch_t']:.2f}, p {h['high_vs_low_epu']['welch_p']:.3f})", '']
+    L += ['## 학습 없는 점수와 피처별 IC', '', '| 점수 | 검증 IC | 검증 ICIR | 테스트 IC | 테스트 ICIR |', '|---|---|---|---|---|']
+    L += [f"| {k} | {v['검증 IC']:.3f} | {v['검증 ICIR']:.2f} | {v['테스트 IC']:.3f} | {v['테스트 ICIR']:.2f} |" for k, v in res['simple_scores'].items()]
     return '\n'.join(L) + '\n'
 
 
 def main() -> int:
     config = yaml.safe_load((ROOT / 'config/experiment.yaml').read_text(encoding='utf-8'))
     vfolder, tfolder = Path(sys.argv[1]), Path(sys.argv[2])
-    started = datetime.now()
-    res = {'started': started.isoformat(timespec='seconds'), **analyse(ROOT, config, vfolder, tfolder)}
-    out = Path(sys.argv[3]) if len(sys.argv) > 3 else ROOT / 'outputs/run_id/FINAL_ANALYSIS' / started.strftime('%Y%m%dT%H%M%S')
+    out = Path(sys.argv[3])
     out.mkdir(parents=True, exist_ok=True)
+    table = simple_scores(ROOT, config)
+    table.to_csv(out / 'simple_scores.csv', encoding='utf-8-sig')
+    res = {'started': datetime.now().isoformat(timespec='seconds'), **analyse(ROOT, config, vfolder, tfolder),
+           'simple_scores': table.round(4).to_dict(orient='index')}
     (out / 'report.md').write_text(report(res), encoding='utf-8')
     (out / 'run.json').write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str), encoding='utf-8')
+    shap_figures(config, vfolder, out)
     print(out.as_posix())
     return 0
 

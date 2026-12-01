@@ -36,6 +36,40 @@ class PeriodTests(unittest.TestCase):
         self.assertEqual((p.end, p.last_base_month, p.end_year), ('2026-06', '2026-05', 2026))
         self.assertEqual(p.groups[-1], 'test_2022_2025')
 
+    def add_group(self, root, group, months, skip=()):
+        for v in periods.WIDE_VARIABLE_COLUMNS:
+            if v not in skip:
+                (root / periods.wide_path(group, v)).write_text('month,000010\n' + ''.join(f'{m},0.1\n' for m in months), encoding='utf-8')
+
+    def test_added_group_is_read_without_editing_the_config(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = fake_root(d)
+            self.add_group(root, 'live_2026', ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06'])
+            p = periods.resolve(CONFIG, root, final=True)
+            self.assertEqual((p.end, p.csv_end, p.last_base_month, p.groups[-1]), ('2026-06', '2026-06', '2026-05', 'live_2026'))
+            self.assertEqual(p.spans, {'live_2026': ('2026-01', '2026-06')})
+            self.assertEqual(periods.resolve(CONFIG).groups, ('warmup_2000', 'train_2001_2021'))      # 개발은 그대로
+
+    def test_month_after_the_csv_end_is_predicted_only_inside_the_submission_months(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = fake_root(d)
+            self.assertEqual(periods.resolve(CONFIG, root, final=True).end, '2025-12')                # 2026 자료가 없으면 그대로
+            self.add_group(root, 'live_2026', ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05'])
+            p = periods.resolve(CONFIG, root, final=True)
+            self.assertEqual((p.csv_end, p.end, p.last_base_month), ('2026-05', '2026-06', '2026-05'))
+
+    def test_added_group_must_be_complete_and_continue(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = fake_root(d)
+            self.add_group(root, 'live_2026', ['2026-02'])
+            with self.assertRaisesRegex(ValueError, 'added_group_must_continue_after'):
+                periods.resolve(CONFIG, root, final=True)
+        with tempfile.TemporaryDirectory() as d:
+            root = fake_root(d)
+            self.add_group(root, 'live_2026', ['2026-01'], skip=('isin',))
+            with self.assertRaisesRegex(FileNotFoundError, 'added_group_files_missing'):
+                periods.resolve(CONFIG, root, final=True)
+
     def test_table_path(self):
         self.assertEqual(periods.table_path(CONFIG, 'panel').as_posix(), 'data/interim/panel.parquet')
         self.assertEqual(periods.table_path(CONFIG, 'panel', final=True).as_posix(), 'data/final/panel.parquet')

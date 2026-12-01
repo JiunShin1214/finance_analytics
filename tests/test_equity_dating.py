@@ -111,17 +111,9 @@ class DataGuideEquityTests(unittest.TestCase):
         out = attach_receipts(panel, filings)
         self.assertEqual(list(zip(out.rcept_no, out.receipt_basis)), [('k0', 'label_after_receipt'), ('k1', 'stock_code')])
 
-    def test_dart_comparison_classes_and_balance_identity(self):
+    def test_balance_identity(self):
         import pandas as pd
-        from src.preprocessing.equity_dating import compare_with_dart, identity_check
-        filings = pd.DataFrame([('c1', f'r{i}', d, '사업', '2005-12') for i, d in enumerate(['20060331', '20060331', '20060601'])],
-                               columns=['corp_code', 'rcept_no', 'rcept_dt', 'report_kind', 'report_period_label'])
-        base = dict(rcept_no='r0', same_day_receipts='r0;r1', sep=None, cons=None, owners=None, nci=None)
-        panel = pd.DataFrame([{**base, 'equity': 100e6}, {**base, 'equity': 300e6, 'sep': 300e6, 'cons': 250e6},
-                              {**base, 'equity': -100e6}, {**base, 'equity': 777e6}, {**base, 'equity': 555e6},
-                              {**base, 'rcept_no': None, 'equity': 1.0}])
-        out = compare_with_dart(panel, filings, {'r1': (100e6, 'T3'), 'r2': (777e6, 'T3')}, {'r0': [250e6]})
-        self.assertEqual(out.dart_compare.fillna('none').tolist(), ['same', 'tier_only', 'sign', 'later_filing_only', 'unexplained', 'none'])
+        from src.preprocessing.equity_dating import identity_check
         rows = pd.DataFrame({'tier': ['T3_separate_total', 'T1_consolidated_owners', 'T3_separate_total', 'T3_separate_total'],
                              'sep_assets': [500.0, None, 9e9, 9e9], 'sep_liabilities': [400.0, None, 1e9, 3.432e9],
                              'sep': [100.0, None, 7e9, 5.567e9],  # last: one million apart, the rounding of old data
@@ -130,22 +122,6 @@ class DataGuideEquityTests(unittest.TestCase):
         self.assertEqual(identity_check(rows).tolist(), ['ok', 'ok', 'fail', 'ok'])
         from src.preprocessing.equity_dating import identity_gap_ratio
         self.assertAlmostEqual(identity_gap_ratio(rows)[2], 1e9 / 7e9)  # |9e9 - 1e9 - 7e9| / 7e9
-
-    def test_unexplained_differences_keep_dataguide_only_for_dart_reading_slips(self):
-        import pandas as pd
-        from pathlib import Path
-        from src.preprocessing.equity_dating import resolve_differences
-        rows = [('2005-12', 100e9, 'unexplained', 90e9),        # DART read the 2004 column
-                ('2004-12', 90e9, 'same', 90e9),
-                ('2006-12', 5e9, 'unexplained', 5e12),          # unit
-                ('2007-12', 639_900_200e3, 'unexplained', 639_529e6),  # a real gap of 371 million, not rounding
-                ('2008-12', -80e9, 'unexplained', 503e9),       # restated later: what was public then is DART
-                ('2009-12', 7e9, 'same', 7e9)]
-        panel = pd.DataFrame([dict(stock_code='000001', month=m, equity=e, dart_compare=c, dart_equity=d, same_day_receipts='r')
-                              for m, e, c, d in rows])
-        out = resolve_differences(panel, Path('.'), {})
-        self.assertEqual(out.fillna('').tolist(), ['keep_dataguide:dart_read_other_period', '', 'keep_dataguide:dart_unit_slip',
-                                                   'use_dart_first', 'use_dart_first', ''])
 
     def test_same_amount_means_equal_in_the_coarser_printing_unit(self):
         from src.preprocessing.equity_dating import same_amount
@@ -182,52 +158,21 @@ class DataGuideEquityTests(unittest.TestCase):
                     'set': {'month': '2001-12'}}]
         self.assertEqual(verify_overrides(entries, cand), ['B:criterion_not_met'])
 
-    def test_corrections_are_never_back_dated(self):
+    def test_each_period_has_the_dataguide_value_from_its_first_receipt(self):
+        """2026-11-30: one value per period, corrections start nothing, identity failures and undated rows are not used."""
         import pandas as pd
-        from src.preprocessing.equity_dating import correction_versions, last_trading_days
-        filings = pd.DataFrame([('c1', 'r0', '20190814', '반기', '2019-06'), ('c1', 'r1', '20191002', '반기', '2019-06'),
-                                ('c2', 's0', '20140331', '사업', '2013-12'), ('c2', 's1', '20140404', '사업', '2013-12'),
-                                ('c2', 's2', '20140501', '사업', '2013-12'),
-                                ('c3', 'u0', '20190814', '반기', '2019-06'), ('c3', 'u1', '20191002', '반기', '2019-06')],
-                               columns=['corp_code', 'rcept_no', 'rcept_dt', 'report_kind', 'report_period_label'])
+        from src.preprocessing.equity_dating import dated_values
         t1 = 'T1_consolidated_owners'
-        panel = pd.DataFrame([dict(stock_code='000001', month='2019-06', tier=t1, equity=3011e9, rcept_no='r0', rcept_dt='20190814',
-                                   same_day_receipts='r0', dart_compare='later_filing_only'),
-                              dict(stock_code='000002', month='2013-12', tier=t1, equity=1044e8, rcept_no='s0', rcept_dt='20140331',
-                                   same_day_receipts='s0', dart_compare='same'),
-                              dict(stock_code='000003', month='2019-06', tier=t1, equity=5e9, rcept_no='u0', rcept_dt='20190814',
-                                   same_day_receipts='u0', dart_compare='later_filing_only')])
-        decisions = {'r0': (3019e9, t1), 'r1': (3011e9, t1), 's0': (1044e8, t1), 's1': (1078e8, t1), 's2': (1078e8, 'T3_separate_total'),
-                     'u1': (5e9, t1)}  # u0: the first original gave no value
-        days = last_trading_days(pd.Series(pd.to_datetime(['2014-03-31', '2014-04-30', '2019-08-30', '2019-10-31'])))
-        out = correction_versions(panel, filings, decisions, {}, days)
-        self.assertEqual(list(zip(out.stock_code, out.equity, out.source, out.available_month)), [
-            ('000001', 3019e9, 'dart_first_before_correction', '2019-08'), ('000001', 3011e9, 'dataguide_from_correction', '2019-10'),
-            ('000002', 1044e8, 'dataguide', '2014-04'), ('000002', 1078e8, 'dart_correction', '2014-04'),  # s2: other tier ignored
-            ('000003', 5e9, 'dataguide_from_correction', '2019-10')])   # 11-28 B: first unread → from the correction only
-
-    def test_list_rule_uses_value_from_last_version_without_originals(self):
-        """11-28 C 가: no DART original (no_dart_value) and a later version → the DataGuide value only from the last one."""
-        import pandas as pd
-        from src.preprocessing.equity_dating import correction_versions, last_trading_days
-        filings = pd.DataFrame([('c1', 'a0', '20230320', '사업', '2022-12'), ('c1', 'a1', '20230410', '사업', '2022-12'),
-                                ('c1', 'a2', '20230615', '사업', '2022-12'),
-                                ('c2', 'b0', '20230320', '사업', '2022-12'),
-                                ('c3', 'd0', '20210320', '사업', '2020-12'), ('c3', 'd1', '20210610', '사업', '2020-12')],
-                               columns=['corp_code', 'rcept_no', 'rcept_dt', 'report_kind', 'report_period_label'])
-        t1 = 'T1_consolidated_owners'
-        row = lambda code, month, rc, dt: dict(stock_code=code, month=month, tier=t1, equity=1e9, rcept_no=rc, rcept_dt=dt,
-                                               same_day_receipts=rc, dart_compare='no_dart_value')
-        panel = pd.DataFrame([row('000001', '2022-12', 'a0', '20230320'), row('000002', '2022-12', 'b0', '20230320'),
-                              row('000003', '2020-12', 'd0', '20210320')])
-        days = last_trading_days(pd.Series(pd.to_datetime(['2021-03-31', '2021-06-30', '2023-03-31', '2023-06-30'])))
-        out = correction_versions(panel, filings, {}, {}, days, list_rule_from='2022-01')
-        self.assertEqual(list(zip(out.stock_code, out.source, out.rcept_no, out.available_month)), [
-            ('000001', 'dataguide_after_last_version', 'a2', '2023-06'),   # two corrections → the last one
-            ('000002', 'dataguide', 'b0', '2023-03'),                      # no correction → first receipt as before
-            ('000003', 'dataguide', 'd0', '2021-03')])                     # before list_rule_from → unchanged
-        off = correction_versions(panel, filings, {}, {}, days)
-        self.assertEqual(off.source.tolist(), ['dataguide'] * 3)          # switch off (null) → previous behaviour
+        row = lambda code, month, equity, rc, why=None: dict(stock_code=code, month=month, tier=t1, equity=equity, rcept_no=rc,
+                                                             rcept_dt='20230320', available_month='2023-03', exclude_reason=why)
+        panel = pd.DataFrame([row('000001', '2022-12', 1e9, 'a0'), row('000001', '2022-09', 2e9, 'a1'),
+                              row('000002', '2022-12', 3e9, 'b0', 'identity_failed'), row('000003', '2022-12', 4e9, None),
+                              row('000004', '2022-12', None, 'd0')])
+        out = dated_values(panel)
+        self.assertEqual(list(zip(out.stock_code, out.month, out.equity, out.rcept_no, out.source)),
+                         [('000001', '2022-12', 1e9, 'a0', 'dataguide'), ('000001', '2022-09', 2e9, 'a1', 'dataguide')])
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            dated_values(pd.concat([panel, panel.head(1)]))
 
     def test_month_override_moves_only_listed_rows_and_refuses_stale_entries(self):
         import pandas as pd

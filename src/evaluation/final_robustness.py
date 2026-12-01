@@ -22,6 +22,7 @@ import yaml
 
 from src.evaluation import base_model_runs as bmr
 from src.evaluation import final_analysis as fa
+from src.evaluation import final_validation as fv
 from src.evaluation import model_test as mt
 from src.evaluation import validation_analysis as va
 from src.features.base import ACCOUNTING_FEATURES
@@ -49,13 +50,11 @@ def prepare(root: Path, config: dict) -> dict:
 
 
 def fit(prep: dict, config: dict, name: str, cols: list[str], seed: int) -> pd.Series:
-    run = bmr.main_run_spec(config)
+    run = bmr.main_run_spec(fv.final_config(config))
     n = int(run['trees'])
     mt.boosting.MAX_TREES = n
     target, loss = run['kinds'][KIND]
-    ov = {**run['pairwise_pairs'], 'seed': seed}
-    if run['xgb_l2']:
-        ov[bmr.XGB_L2_KEY] = run['xgb_l2']
+    ov = {**fv.overrides(config), 'seed': seed}
     setting = [(KIND, target, loss, int(run['depth']), float(run['learning_rate']))]
     res = bmr.only_fixed(mt.run_boosting(prep, config, KIND, phase='basefeat', settings=setting, sets={name: cols}, overrides=ov,
                                          fixed_trees=[n], keep_models=False, device='cpu', log=lambda m: None), n)
@@ -73,7 +72,7 @@ def summary(ic: pd.Series, ref: pd.Series) -> dict:
 
 
 def retrain(kind: str, vfolder: Path, out: Path) -> None:
-    config = yaml.safe_load((ROOT / 'config/experiment.yaml').read_text(encoding='utf-8'))
+    config = fv.load_config()
     m = pd.read_csv(vfolder / 'monthly_ic.csv')
     ref = m[m.scope.eq('full') & m.input_set.eq(FINAL)].set_index('target_month').ic
     final_cols = bmr.input_sets('boosting')[FINAL]
@@ -109,15 +108,16 @@ def block_bootstrap(x: pd.Series, block: int, reps: int = REPS, seed: int = 0) -
 
 
 def traded_weights(formed: pd.DataFrame, decile: int, weight: str) -> pd.Series:
-    """목표월마다 사고판 비중 합(매수 + 매도). 전월 구성은 그달 수익률만큼 비중이 변한 뒤(빈 수익률은 0) 새 구성으로 맞춘다.
-    첫 달은 처음 사는 비중 1."""
+    """목표월마다 사고판 비중 합(매수 + 매도). 전월 구성은 그달 수익률만큼 비중이 변한 뒤 새 구성으로 맞춘다. 수익률이 빈 종목은
+    성과 계산(decile_returns exclude)과 같이 들고 있지 않은 것으로 본다(남은 종목의 비중을 1로). 첫 달은 처음 사는 비중 1."""
     d = formed[formed.decile.eq(decile)]
     w = d.assign(w=d.w_vw if weight == 'VW' else d.w_ew)
     out, prev = {}, None
     for t, g in w.groupby('target_month'):
         now = g.set_index('stock_id').w
         out[t] = float(now.abs().sum()) if prev is None else float(now.sub(prev, fill_value=0).abs().sum())
-        grown = now * (1 + g.set_index('stock_id').y.fillna(0.0))
+        y = g.set_index('stock_id').y
+        grown = (now * (1 + y))[y.notna()]
         prev = grown / grown.sum()
     return pd.Series(out)
 
@@ -216,7 +216,7 @@ def light(vfolder: Path, tfolder: Path, out: Path) -> None:
         panel = pd.read_parquet(ROOT / cfg['PATHS']['panel'], columns=['stock_id', 'month', 'market_cap'])
         formed = va.form_portfolios(pred, panel)
         tabs = {w: va.decile_returns(formed, w)[0] for w in ('EW', 'VW')}
-        figs['검증 2006~2021' if name == 'validation' else '테스트 2022~2025(재평가)'] = tabs
+        figs['검증 2006~2021' if name == 'validation' else '테스트 2022~2025'] = tabs
         series = {**{'ic_' + s: ics[s] for s in fa.SETS}, **{h: ics[b] - ics[a] for h, (a, b) in fa.STEPS.items()},
                   'long_short_EW': tabs['EW'][9] - tabs['EW'][0], 'long_short_VW': tabs['VW'][9] - tabs['VW'][0]}
         res[name] = {'bootstrap': {k: {f'block{b}': block_bootstrap(x, b) for b in BLOCKS} for k, x in series.items()},

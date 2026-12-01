@@ -1,7 +1,6 @@
 """결측 채움 비교(노션 13주차 7-1, 2026-11-28): 최종 모델 하나로 빈 입력 처리 방식 4가지를 같은 학습 행에서 비교한다.
 
-모델·세트·설정은 본 실행(config BASE_FEATURES.model_input.main_run)과 같다: XGB pairwise, 기본+H1+H3+H4(H2 없음, 30개),
-깊이 3, 학습률 0.01, 트리 500 고정, L2 0, pairwise 표본 8개 쌍(seed 0), 16 Fold, H3 λ는 내부 검증으로 고른다.
+모델·세트·설정은 최종 모델(config FINAL_MODEL)과 같다: XGB pairwise, 기본+H1+H3+H4(H2 없음, 30개), 16 Fold, H3 λ는 내부 검증으로 고른다.
 학습 행·채점 행·목표값은 네 방식 모두 지금 방식(①)과 같다(빈 값이 있는 행도 학습에 쓴다). 바뀌는 것은 입력 칸 값뿐이다.
 
 방식
@@ -13,9 +12,13 @@
 
 판정(노션 7-1): 바깥 검증(2006~2021, 192개월) 평균 IC 차이가 0.002 미만이면 지금 방식(①)을 유지한다. 차이는 월별 IC 차이의
 Newey-West t로도 보인다. 목표값은 입력을 만들 때 보지 않는다(표시 열·평균은 기준월 횡단면 입력만 사용).
+
+실행: python -m src.evaluation.missing_fill_check <출력 폴더> [--folds 1,16]   (약 75분, 끊기면 이어감)
+출력: summary.csv, monthly_ic.csv, missing_share.csv
 """
 from __future__ import annotations
 
+import argparse
 import json
 from datetime import datetime
 from pathlib import Path
@@ -127,7 +130,7 @@ def variant(prepared: dict, info: dict, name: str) -> tuple[dict, list[str], dic
     return {**prepared, 'data': d}, cols, note
 
 
-def units(prepared: dict, info: dict, config, *, device: str | None = None, log=print) -> list:
+def units(prepared: dict, info: dict, config, *, device: str | None = None, folds=None, log=print) -> list:
     """bmr.run_units용 단위 = 방식 4개. 결과에 방식 기록(note)을 붙인다. device: None = config 기본(XGBoost cuda), 로컬은 'cpu'.
     네 방식은 같은 장치에서 돌려야 비교가 맞다(GPU·CPU 학습은 소수점 끝이 다를 수 있다)."""
     run = bmr.main_run_spec(config)
@@ -146,13 +149,14 @@ def units(prepared: dict, info: dict, config, *, device: str | None = None, log=
             mt.boosting.ALLOW_MISSING_INPUT = name == 'nan'
             try:
                 r = bmr.only_fixed(mt.run_boosting(p, config, KIND, phase='basefeat', settings=setting, sets={SET_NAME: cols},
-                                                   overrides=ov, fixed_trees=[n], keep_models=False, device=device, log=log), n)
+                                                   overrides=ov, fixed_trees=[n], keep_models=False, device=device, folds=folds, log=log), n)
             finally:
                 mt.boosting.ALLOW_MISSING_INPUT = False
             r['note'] = {**note, 'columns': cols}
             return r
         out.append((f'missing__{name}', {'variant': name, 'kind': KIND, 'set': SET_NAME, 'settings': setting, 'overrides': ov,
-                                         'trees': n, 'device': device or mt.boosting.default_device(KIND)}, fn))
+                                         'trees': n, 'device': device or mt.boosting.default_device(KIND),
+                                         'folds': [f['fold'] for f in folds] if folds else 'all'}, fn))
     return out
 
 
@@ -198,3 +202,37 @@ def save(root: Path, config, results: dict, missing: pd.DataFrame, *, author: st
             'mean_ic': dict(zip(VARIANTS, table['평균 IC'].round(6)))}
     (folder / 'run.json').write_text(json.dumps(meta, ensure_ascii=False, indent=2, default=str), encoding='utf-8')
     return folder
+
+
+def main(argv=None) -> int:
+    from src.evaluation import final_validation as fv
+    from src.evaluation import tuning
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('out', type=Path)
+    ap.add_argument('--folds', default=None, help='작동 확인용(예: 1,16). 없으면 16 Fold 전부')
+    a = ap.parse_args(argv)
+    root, config = fv.ROOT, fv.load_config()
+    cfg = fv.final_config(config)
+    from src.features.h3 import compute_h3_sigma_grid
+    mt.check_no_test(config)
+    panel = pd.read_parquet(root / config['PATHS']['panel'], columns=['stock_id', 'month', 'return', 'eligible'])
+    grid = compute_h3_sigma_grid(panel, pd.read_parquet(root / config['PATHS']['eligibility']))
+    prepared, info = prepare_pair(root, config, grid)
+    mt.boosting.MAX_TREES = int(config['FINAL_MODEL']['trees'])
+    folds = [f for f in mt.plan_folds(config['MODEL_GRID']) if str(f['fold']) in a.folds.split(',')] if a.folds else None
+    parts = a.out / 'units'
+    parts.mkdir(parents=True, exist_ok=True)
+    fp = bmr.fingerprint(root, cfg, 'boosting', 'rank')
+    fp['code_sha256'].update({f: tuning.code_sha(root / f) for f in [*tuning.EXTRA_CODE, *CODE_FILES]})
+    quiet = lambda m: print(m, flush=True) if not str(m).startswith('    ') else None
+    results = bmr.run_units(units(prepared, info, cfg, device='cpu', folds=folds, log=lambda m: None), parts, fp, log=quiet)
+    table, ics = summary(results)
+    table.to_csv(a.out / 'summary.csv', index=False, encoding='utf-8-sig')
+    ics.to_csv(a.out / 'monthly_ic.csv', encoding='utf-8-sig')
+    missing_table(prepared, info).to_csv(a.out / 'missing_share.csv', index=False, encoding='utf-8-sig')
+    print(table.to_string(index=False))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

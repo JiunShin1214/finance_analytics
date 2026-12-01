@@ -80,6 +80,9 @@ credentials/
 /CLAUDE.md
 /docs/
 
+# 쓰지 않는 예전 실험 코드의 로컬 사본(원본은 Git 기록에 있음, 2026-12-02)
+/archive/previous/
+
 # 운영체제 임시 파일
 .DS_Store
 Thumbs.db

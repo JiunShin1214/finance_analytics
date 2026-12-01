@@ -44,9 +44,31 @@ class FinalScopeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'exactly_48'):
             fp.self_test(pred[pred.target_month.ne('2023-05')])
 
+    def test_prediction_contract(self):
+        import numpy as np
+        import pandas as pd
+        from src import final_predict as fp
+        months = pd.period_range('2026-01', '2026-06', freq='M')
+        rows = [{'stock_id': f'{i:06d}', 'base_month': str(m - 1), 'target_month': str(m), 'score': float(i), 'eligible': True, 'y': np.nan}
+                for m in months for i in range(3)]
+        data = pd.DataFrame(rows)
+        self.assertEqual(fp.check_contract(data, data, fp.LIVE), [str(m) for m in months])     # 정답이 없어도 통과
+        self.assertEqual(len(fp.check_contract(data[data.target_month.le('2026-03')], data[data.target_month.le('2026-03')], fp.LIVE)), 3)
+        self.assertEqual(fp.check_contract(data.iloc[:0], data.iloc[:0], fp.LIVE), [])
+        inf, same = data.copy(), data.copy()
+        inf.loc[0, 'score'] = np.inf
+        same.loc[0, 'base_month'] = same.loc[0, 'target_month']
+        for bad, message in ((pd.concat([data, data.iloc[:1]]), 'duplicate'), (inf, 'not_finite'), (same, 'must_follow'), (data.iloc[1:], 'differ_from_eligible')):
+            with self.assertRaisesRegex(ValueError, message):
+                fp.check_contract(bad, data, fp.LIVE)
+
     def test_fold_trains_before_test_years(self):
         from src import final_predict as fp
-        f = fp.fold()
+        spec = {'kind': 'xgb_pairwise', 'input_set': 'base', 'depth': 3, 'learning_rate': 0.01, 'trees': 500, 'max_trees': 500}
+        years = {w: fp.train_years({'FINAL_MODEL': {**spec, 'train_window': w}}) for w in ('expanding', 10, 5)}
+        self.assertEqual(years, {'expanding': (2001, 2020), 10: (2011, 2020), 5: (2016, 2020)})
+        self.assertEqual(fp.train_years({'FINAL_MODEL': spec}), (2001, 2020))
+        f = fp.fold(years['expanding'])
         self.assertEqual(f['train_years'], (2001, 2020))
         self.assertEqual(f['inner_valid_year'], 2021)
         self.assertEqual(f['valid_year'], 2022)

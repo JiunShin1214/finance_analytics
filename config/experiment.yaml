@@ -277,15 +277,48 @@ BASE_FEATURES:
         sets: [base, base+h1+h3+h2+h4, base+h1+h3+h4]          # 기본 세트·주 세트·H2 없는 주 세트(2026-11-26)
         interaction_sets: [base+h1+h3+h2+h4, base+h1+h3+h4]    # 상호작용은 주 세트 2개만, 세 모델 모두(LGB는 shap 패키지)
         rows: outer_validation                  # 각 Fold 모델로 그 Fold 바깥 검증 행(2006~2021 이어 붙임)
+# 모델 선정(2026-11-30 사용자 확정, 돌리기 전에 고정). src/evaluation/tuning.py가 읽는다.
+# 규칙: 검증 2006~2021 16 Fold 192개월 평균 IC가 가장 높은 것, 정확히 같으면 트리 적은 쪽(해마다 선택은 맨 뒤). 테스트는 보지 않는다.
+# 뺀 것: 선형·일반 회귀(모델 비교 단계에만), 깊이(3 고정), H2(후보에서 빼고 비교만).
+MODEL_SELECTION:
+  kinds: [xgb_pairwise, xgb_rankreg, lgb_rankreg]
+  depth: 3                                             # 예전 세 모델 모두 3 > 4, pairwise 2 < 3
+  pairwise_pairs: {lambdarank_pair_method: mean, lambdarank_num_pair_per_sample: 8, seed: 0}
+  start: {learning_rate: 0.01, trees: 500}             # 입력을 고를 때 쓰는 시작 설정(예전 본 실행 설정)
+  input_candidates: [base, base+h1, base+h3, base+h1+h3, base+h1+h3+h4]
+  input_shown: [base+h1+h3+h2, base+h1+h3+h2+h4]       # inputs 단계에서 같이 돌려 보여 주되 고르지 않음(2026-11-30 사용자: H2도 한 번 더)
+  input_comparison_only: [h1+h3, h1+h3+h4, base+h1+h3+h2, base+h1+h3+h2+h4]   # 마지막 가설의 몫 표에서만
+  grid:                                                # 학습률 × 트리 수가 0.5·1·2·3·5·10·15·20이 되도록 맞춤
+    0.01: [50, 100, 200, 300, 500, 1000, 1500, 2000]
+    0.05: [10, 20, 40, 60, 100, 200, 300, 400]
+    0.1: [5, 10, 20, 30, 50, 100, 150, 200]
+  option_order: [l2, leaf, sampling, pairs]            # 1등 모델에서 하나씩, 더 높으면 바꾸고 다음으로
+  l2: [1, 5, 10]
+  leaf_rows: [20, 100]                                 # pairwise는 행당 헤시안을 재서 같은 행 수에 해당하는 값으로
+  sampling: [[0.5, 1.0], [1.0, 0.5], [0.5, 0.5]]       # [행, 입력] 추출 비율
+  pairs: [4, 16, all]                                  # 지금 8. all = 한 달의 모든 쌍
+  all_pairs_max_learned: 10                            # 모든 쌍은 약 4배 느려 학습률 × 트리 수 10까지만
+  seeds: [0, 1, 2, 3, 4]                               # 시작 설정과 2-3을 거친 설정을 다섯 시드 평균으로 비교(2026-12-01 사용자)
+  minutes_per_1000_trees: {xgb_pairwise: 19.7, xgb_rankreg: 9.2, lgb_rankreg: 9.8}   # 2026-11-30 측정(입력 30개, 16 Fold, H3 후보 3개)
+# 돌리지 않는 항목(2026-12-01 사용자): 쌍은 8개 유지(2026-11-21 결정). MODEL_SELECTION을 고치면 끝난 단위의 지문이 달라져 따로 둔다.
+MODEL_SELECTION_SKIP: [pairs]
+# 학습 창 비교(tuning windows 단계, 2026-12-01 사용자): 확정한 모델 설정 그대로, 최종 테스트 전. 10·5년은 2026-11-16 시험과 같은 관례값.
+TRAIN_WINDOWS:
+  rolling_years: [10, 5]
+  fixed_inner_year: 2013     # 보기만: 2001~2012 학습·2013 내부 검증 모델 하나로 2014~2021 예측
+# 고정한 최종 모델(src/final_predict.py). 모델 선정 결과(outputs/tuning/v7/seeds.json·windows.json, 2026-12-01)를 옮긴 값이다.
+FINAL_MODEL:
+  kind: xgb_pairwise
+  input_set: base+h1+h3+h4
+  depth: 3
+  learning_rate: 0.01
+  trees: 500                # 'yearly'면 2021년 내부 검증으로 고름
+  max_trees: 500            # 학습할 트리 수(yearly면 그 학습률의 최대)
+  overrides: {lambdarank_pair_method: mean, lambdarank_num_pair_per_sample: 8, seed: 0, lambda: 1.0, colsample_bytree: 0.5}
+  train_window: expanding   # expanding = 2001~2020 학습, 정수 W = 내부 검증(2021) 직전 W년 학습
 # 기간 끝·저장 위치(7-4 ③④, 2026-11-26 사용자 결정). src/periods.py가 읽는다.
 # 개발: development_end까지, 표는 PATHS 경로(data/interim·processed). 학습·검증·튜닝은 이 표만 읽는다.
 # 최종(--final): 교수님 CSV 전체(테스트·2026 포함). 기간 끝 = 교수님 CSV 마지막 달(자료에서 자동), 표는 final_dir에 같은 파일 이름.
-# 정정 보고서가 있는 자기자본 기간(누수 검토 C, 2026-11-28 사용자 결정 "가"). 이 보고서 기간부터 DART 원문 숫자가 없으면
-# DataGuide 값(정정 후 숫자일 수 있음)을 그 묶음 마지막 공시일부터만 쓴다(그 전은 직전 기간 값 이월). 공시 목록만 필요.
-# 근거: 2022~2025 표본 343묶음 대조, 정정 묶음 150개 중 4개가 정정 후 숫자를 첫 공시일부터 씀(정정 없는 195개는 0).
-# 2021년까지는 원문 대조 규칙 그대로(교수님 확인 대기). null이면 끔.
-EQUITY_CORRECTIONS:
-  list_rule_from: '2022-01'
 DATA_PERIOD:
   development_end: '2021-12'
   final_dir: data/final/

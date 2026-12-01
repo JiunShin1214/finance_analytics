@@ -6,36 +6,52 @@
 금융데이터인텔리전스 2026년 2학기 팀05 프로젝트.
 기업 특성과 통화정책·경제뉴스 정보를 활용하여 KOSPI 보통주의 차월 수익률과 종목 간 상대순위를 예측한다.
 
-## 0. 최종 모델과 실행 (2026-11-29)
+## 0. 최종 모델과 실행
 
 아래 1~11절은 연구 초기 명세와 중간 기록을 담고 있다. 최종 모델·실행 방법은 이 절이 우선한다.
 
 | 항목 | 내용 |
 | --- | --- |
-| 모델 | XGBoost pairwise 순위 학습(정답 = 그 달 수익률 10분위), 깊이 3, 학습률 0.01, 트리 500, L2 0, 짝 8개(seed 0) |
+| 모델 | XGBoost pairwise 순위 학습(정답 = 그 달 수익률 10분위), 깊이 3, 학습률 0.01, 트리 500, L2 1, 트리마다 입력의 50%를 무작위로 사용, 짝 8개, 시드 0 |
 | 입력 | 기본 피처 + H1 + H3 + H4, 30개. H2는 검증에서 도움이 확인되지 않아 제외 |
 | 입력 변환 | 매달 순위 [−1, 1]. 시장 공통 4개·H4 두 열은 값 그대로, 빈 칸은 0 |
-| 학습 | 목표월 2001~2020(2001-01·02 제외). 2021년은 H3 감쇠계수를 고르는 데만 사용 |
+| 고른 방법 | 2006~2021년 검증의 평균 월별 IC가 가장 높은 것을 단계별로 선택(입력 → 모델·학습률·트리 수 → 규제·추출 → 시드 5개 평균 → 학습 창) |
+| 학습 | 목표월 2001~2020(2001-01·02 제외). 2021년은 H3 감쇠계수를 고르는 데만 사용(span 12개월) |
 | 예측 | 2022년 이후는 저장된 모델로 예측만 하고 다시 학습하지 않는다 |
-| 검증 | 2006~2021년, 해마다 앞 해까지로 학습하는 16 Fold |
+| 검증 | 2006~2021년 16개 해. Y년은 2001~Y−2년으로 학습하고 Y−1년으로 H3 감쇠계수를 골라 예측 |
+
+### 실행
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-# 1) 원자료 → 최종 표 10개(data/final/). 약 20분
-.\.venv\Scripts\python.exe -B -X utf8 -m src.final_build --execute
-# 2) 저장된 모델(models/final/)로 예측. 약 3분. 결과는 outputs/final/predict/<시각>/
-.\.venv\Scripts\python.exe -B -X utf8 -m src.final_predict predict --execute
+
+# 단계 목록, 예상 시간, 실행할 수 있는지 보기(아무것도 실행하지 않음)
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline
+# 저장된 모델로 예측: 원자료 → 최종 표 → 예측 → 실행 요약. 약 25분
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset predict --execute
+# 다시 학습해 저장된 모델과 같은지 확인하고 예측. 약 35분
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset reproduce --execute
+# 모델 선정 과정(모델 비교와 튜닝). 약 14시간. 새 이름을 주면 처음부터 다시 돌린다
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset selection --run v8 --execute
+# 고른 단계만
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --steps models,inputs --run v8 --execute
 # 테스트
 .\.venv\Scripts\python.exe -B -X utf8 -m unittest discover -s tests -p 'test_*.py'
 ```
 
+- 단계는 [config/pipeline.yaml](config/pipeline.yaml)에 있다: 학습용 표 → 가설 검정 → baseline·모델 비교 → 입력 선택 → 튜닝 → 가설별 기여 →
+  최종 선정 → 결측 비교 → 검증 예측 → 최종 표·학습·예측 → 분석 → 누수 점검 → 실행 요약. 단계마다 예상 시간, 필요한 입력, 2022년 이후 자료를
+  쓰는지가 적혀 있다.
+- 모델 선정까지의 단계는 2021년까지의 표만 쓴다. 최종 설정은 `config/experiment.yaml`의 `FINAL_MODEL`에 고정하고, `select` 단계가
+  튜닝 결과와 같은지 확인한다.
+- 필요한 입력이 없는 단계는 이유를 적고 건너뛴다. 실패하면 멈추고 로그 위치를 알려 준다. 기록은 `outputs/pipeline/<시각>/`.
 - `data/`와 `models/`는 Git에 없다. 원자료, 공시 표 2개(`data/interim/dart_filings.parquet`, `dart_equity_facts.parquet`),
-  DART 원문(`data/raw/opendart/`), 모델 파일(`models/final/`)을 따로 받아 같은 위치에 둔다.
-- 1)은 새로 만든 표의 과거 값이 기존 표와 다르면 표를 바꾸지 않고 멈춘다. 2)는 모델 파일 해시가 기록과 다르면 멈춘다.
-- 결과 파일: `predictions_self_test.csv`(2022-01~2025-12), 2026년 자료가 있으면 `predictions.csv`(2026-01~06).
-- 결과 분석: `src/evaluation/`의 `final_analysis`(검정·포트폴리오), `final_leak_check`(누수 점검), `final_robustness`(강건성),
-  `final_shap_figures`(SHAP 그림).
+  팀원이 만든 H2·H4 표(`data/processed/h2.parquet`, `h4_epu_current.parquet`), 모델 파일(`models/final/`)을 따로 받아 같은 위치에 둔다.
+  계산은 DART 원문을 열지 않는다.
+- 최종 표는 새로 만든 과거 값이 기존 표와 다르면 바꾸지 않고 멈춘다. 예측은 모델 파일 해시가 기록과 다르면 멈춘다.
+- 결과 파일: `outputs/final/predict/<시각>/`의 `predictions_self_test.csv`(2022-01~2025-12), 2026년 자료가 있으면 `predictions.csv`(2026-01~06).
+  전체 요약은 `outputs/final/run_summary.json`.
 - 2026년 교수님 CSV의 형식과 예측 파일의 열 형식은 확정 전이다.
 
 ## 1. 프로젝트 목적
@@ -172,7 +188,7 @@ H4 상호작용 = 뉴스 비율 × Mom
 | --- | --- | --- |
 | Warmup | 2000년 | 특징·과거 시차·EWMA 초기화. 모형 학습·평가 제외 |
 | Train | 2001~2021년 | 모형 학습·내부 검증·설정 선택 |
-| Test | 2022~2025년 | 설정 고정 후 한 번 최종평가 |
+| Test | 2022~2025년 | 설정을 고정한 뒤 최종평가 |
 
 연 단위 Expanding Window는 다음과 같이 구성한다.
 
@@ -226,7 +242,7 @@ MLP 공통 설정은 ReLU, Adam, 학습률 `0.001`, 배치 `256`, 최대 반복 
 │   ├── contracts.py
 │   ├── data_io.py
 │   ├── pipeline.py
-│   ├── preprocessing/       # 패널·자기자본 6단계(DART 수집·추출, KIND, DataGuide 추출, 공개일·검증, as-of)
+│   ├── preprocessing/       # 패널·자기자본(DART 수집·추출, DataGuide 추출, 공개일 연결, as-of)
 │   ├── features/            # H1·H2·H3·H4 특징
 │   ├── models/              # OLS·Ridge·MLP와 공통 인터페이스
 │   └── evaluation/          # 확장창·Rank IC
@@ -236,6 +252,7 @@ MLP 공통 설정은 ReLU, Adam, 학습률 `0.001`, 배치 `256`, 최대 반복 
 │   ├── raw/                 # 원본·외부 원문·공통 CSV
 │   ├── interim/             # 정리 패널·공개시점 결합자료
 │   └── processed/           # 특징·목표·공통 표본
+├── archive/h2/              # 팀원 H2의 종료된 실험·정리 스크립트
 ├── models/                  # 학습된 모형·입력 변환기
 └── outputs/
     ├── validation/          # 내부 검증 예측·월별 IC
@@ -303,7 +320,7 @@ $cfg = 'config/experiment.yaml'
 | `validate` | `plan_validate()` | Train 내부 검증·설정 선택 | `outputs/validation/predictions.csv`, `outputs/validation/monthly_ic.csv` |
 | `final-test` | `final_test()` | Train 전체 재학습·최종평가 | `models/`의 모형·변환기, `outputs/final_test/`의 예측·월별 IC·요약표 |
 
-`final-test`는 최종평가 전용이다. Train 내부에서 모든 규칙을 확정하고 2001~2021년 전체 학습행으로 모형과 추가 학습형 변환기를 다시 적합한 뒤, Test를 최초로 열람·적재하여 한 번 평가한다. 현재 진입점은 접근 차단 상태다.
+`final-test`는 최종평가 전용이다. Train 내부에서 모든 규칙을 확정하고 2001~2021년 전체 학습행으로 모형과 추가 학습형 변환기를 다시 적합한 뒤, Test를 평가한다. 현재 진입점은 접근 차단 상태다.
 
 수집기와 분석기는 분리한다. 수집기는 원문·출처·공개시점·수집 상태를 보존하고, 분석기는 저장된 원문·추출문·정리자료를 사용한다. 재실행 시 기존 원문을 재사용하고 실패·재수집 범위만 구분하여 중복 수집을 방지한다.
 
@@ -364,3 +381,24 @@ python -m src.pipeline --stage h1-mean-tests --execute
 - 예시: `notebook/model_test_experiment_example.ipynb`(복사해서 `notebook/<이름>/`에서 쓴다. 따를 필요는 없다).
 - XGBoost는 GPU(Colab). Colab 결과는 내 드라이브에 저장한 뒤 내려받아 로컬 `outputs/model_results/<이름>/`에 넣고 커밋한다.
 - 관리자 공용 노트북(선형·부스팅) 결과는 `outputs/model_results/<이름>/<시각>_<실험>_<모델·단계>/`에 생기고 Git에는 실행마다 `result.zip`(표·곡선, 예측값 제외)만 올라간다. 무엇을 돌렸는지는 표의 열과 폴더 이름, 코드는 Git 이력으로 본다.
+
+### 파이프라인에 팀원 실험 넣기
+
+1. 코드를 `src/team/<이름>/`에 두고 `python -m src.<모듈> ...` 한 줄로 실행되게 한다. 2022년 이후 자료는 읽지 않고, 모델·설정은 검증(2006~2021) IC로만 고른다.
+2. 결과를 `outputs/model_results/<이름>/monthly_ic.csv`에 저장한다. 열은 `target_month, model, input_set, ic`, 모델마다 2006-01~2021-12의 192개월이다.
+3. `config/pipeline.yaml`의 `team`에서 자기 칸의 `commands`(명령)와 `requires`(꼭 있어야 하는 파일)를 채운다. 비어 있거나 입력이 없으면 이유를 적고 건너뛴다.
+4. `python -m src.run_pipeline --steps team_mlp`로 실행할 수 있는지 보고, `--execute`를 붙여 실행한다. 결과는 `outputs/final/run_summary.json`에 들어간다.
+
+같은 입력, 같은 학습·검증 구간, 같은 채점을 쓰려면:
+
+```python
+from src.evaluation import base_model_runs as bmr, final_validation as fv, model_test as mt
+
+config = fv.load_config()
+prep = fv.prepare(fv.ROOT, config)                   # 입력 준비(약 1분). prep['data']의 x_<이름>이 입력, y가 다음 달 수익률
+cols = bmr.input_sets('boosting')['base+h1+h3+h4']   # sigma는 x_sigma_span12·span36·span60 가운데 하나를 inner로 고른다
+for fold in mt.plan_folds(config['MODEL_GRID']):     # 16개
+    rows = mt.fold_rows(prep, fold)                  # fit(학습), inner(직전 1년), out(채점하는 해)
+keys = mt.validation_rows(prep, config)              # 채점할 133,876행: stock_id, target_month, y
+ic = mt.monthly_ic(keys.target_month.to_numpy(), score, keys.y.to_numpy()).ic   # score = keys와 같은 순서의 예측
+```

@@ -70,7 +70,7 @@ def plan_ingest(config: Config, *, root: Path = Path("."), execute: bool = False
     from src import periods as period_rules
     period = period_rules.resolve(config, root, final=final)
     panel = load_panel_contract(root, column_mapping=config["COLUMN_MAPPING"]["panel"], config=config,
-                                periods=period.groups, final=final)
+                                periods=period.groups, final=final, added=period.spans, end=period.end)
     stocks = list(panel.attrs["stock_columns"])
     months = sorted(panel.month.unique())
     marcap_files = period_rules.marcap_paths(root, period)  # 자료 끝 연도까지만 연다
