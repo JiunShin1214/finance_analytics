@@ -3,20 +3,24 @@
   python -m src.run_pipeline                                단계 목록과 예상 시간, 실행할 수 있는지 보기(아무것도 실행하지 않음)
   python -m src.run_pipeline --preset predict --execute     저장된 모델로 표를 만들고 예측(약 25분)
   python -m src.run_pipeline --preset reproduce --execute   다시 학습해 저장된 모델과 같은지 확인하고 예측(약 35분)
-  python -m src.run_pipeline --preset selection --run rerun --execute    모델을 고르는 과정(약 14시간)
-  python -m src.run_pipeline --steps models,inputs --run rerun --execute 고른 단계만
-  python -m src.run_pipeline --all --skip tuning,leak_truncation --execute 전부(오래 걸리는 단계는 빼고)
+  python -m src.run_pipeline --preset selection --run rerun --device cpu --execute    모델을 고르는 과정(약 14시간). 저장된 선정 결과는 CPU로 만들었다
+  python -m src.run_pipeline --steps models,inputs --run rerun --device cpu --execute 고른 단계만
+  python -m src.run_pipeline --all --skip models,inputs,tuning,leak_truncation --execute 전부(모델 선정과 오래 걸리는 단계는 빼고)
   ... --device cpu                                          XGBoost를 CPU로(기본 cuda = GPU). GPU를 못 쓰는데 cuda면 학습 단계에서 멈춘다
 
 - 필요한 입력이 없는 단계는 이유를 적고 건너뛰고, 실패하면 멈춘다. 건너뛴 단계가 있으면(팀원 실험 제외) 종료 코드가 1이다.
 - {predict}는 지금 저장된 모델·최종 표로 만든 예측 폴더만 쓴다(모델과 입력 표의 해시가 같은 것 가운데 최근). 최신이라는 것만으로 고르지 않는다.
 - 모델 선정(1~9)은 2021년까지의 표만 쓴다. 2022년 이후를 쓰는 단계는 '테스트 사용'으로 표시한다.
 - 다시 튜닝하려면 --run에 새 이름을 준다. 같은 이름이면 저장된 단위를 다시 쓰며, 코드·입력·설정이 다르면 멈춘다.
+  저장된 선정 결과와 다른 장치로 같은 이름의 모델 비교·입력·튜닝(models, inputs, tuning)을 실행하면 그 결과를 덮어쓰게 되므로 시작 전에 멈춘다.
+- 팀원 결과(outputs/model_results/<칸>/monthly_ic.csv)는 모델·입력마다 2006-01~2021-12의 192개월, 유한한 IC(−1~1), 그 달 채점 종목 수 n이
+  공통 채점 표본(133,876행)과 같아야 통과한다. 결과를 run_summary.json에 넣으려면 summary 단계도 함께 실행한다(--steps team_mlp,summary).
 기록: outputs/pipeline/<시각>/run.json과 단계별 로그. summary 단계는 outputs/final/run_summary.json을 만든다.
 """
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -28,6 +32,7 @@ from datetime import datetime
 from importlib import metadata
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import yaml
 
@@ -35,7 +40,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG, RECORDS, SUMMARY = Path('config/pipeline.yaml'), Path('outputs/pipeline'), Path('outputs/final/run_summary.json')
 STEP_KEYS = {'name', 'what', 'minutes', 'commands', 'requires', 'uses_test'}
 SELECTION_LAST = 'validation'                        # 이 단계까지는 2022년 이후 자료를 쓰지 않는다
-TEAM_COLUMNS = ['target_month', 'model', 'input_set', 'ic']
+TEAM_COLUMNS = ['target_month', 'model', 'input_set', 'n', 'ic']
+SELECTION_WRITES = ('models', 'inputs', 'tuning')   # outputs/tuning/<run>의 선정 결과를 새로 쓰는 단계
 TEAM_MONTHS = pd.period_range('2006-01', '2021-12', freq='M').astype(str).tolist()
 
 
@@ -159,17 +165,54 @@ def run_step(root: Path, step: dict, spec: dict, run: str, log_path: Path, devic
 
 # ---------------------------------------------------------------- 팀원 결과와 실행 요약
 
-def team_result(root: Path, name: str) -> list[dict]:
-    """outputs/model_results/<이름>/monthly_ic.csv의 형식(열, 달, 중복)을 확인하고 모델·입력별 평균을 낸다."""
+@functools.lru_cache(maxsize=None)
+def common_counts(root: Path) -> dict:
+    """공통 채점 표본(2006~2021, 다음 달 수익률이 있는 전 종목, 133,876행)의 목표월별 종목 수. README 12절의 코드와 같은 함수로 센다(약 1분)."""
+    from src.evaluation import final_validation as fv, model_test as mt
+    config = fv.load_config(root)
+    keys = mt.validation_rows(fv.prepare(root, config, log=lambda m: None), config)
+    return {str(k): int(v) for k, v in keys.groupby('target_month').size().items()}
+
+
+def team_result(root: Path, name: str, counts: dict | None = None) -> list[dict]:
+    """outputs/model_results/<칸>/monthly_ic.csv를 확인하고 모델·입력별 평균을 낸다(2026-12-02 통과 조건 강화).
+    통과 조건: 열, 모델·입력 이름이 있음(결측·빈 칸·공백만은 실패), 중복 없음, 모델·입력마다 192개월 전부, IC가 유한하고 −1~1,
+    달마다 n이 공통 채점 표본의 종목 수와 같음. n은 model_test.monthly_ic가 내는 그 달 채점 종목 수다. counts를 주지 않으면 공통 표본에서 센다.
+    평가 표본은 공통 함수(validation_rows)로 만들고, 이 자동 검사는 달별 채점 종목 수를 대조한다. 종목·목표월 키는 팀원 결과를 합칠 때
+    predictions.parquet로 한 번 대조한다(README 12절)."""
     d = pd.read_csv(root / 'outputs/model_results' / name.removeprefix('team_') / 'monthly_ic.csv', dtype={'target_month': str})
+    if d.empty:
+        raise ValueError('empty_file')
     if not set(TEAM_COLUMNS) <= set(d.columns):
         raise ValueError(f'columns_missing:{sorted(set(TEAM_COLUMNS) - set(d.columns))}')
+    names = d[['model', 'input_set']].astype('string').apply(lambda c: c.str.strip())
+    if names.isna().any().any() or names.eq('').any().any():
+        raise ValueError('model_and_input_set_must_be_named')
     if d.duplicated(['target_month', 'model', 'input_set']).any():
         raise ValueError('duplicate_rows')
     if not d.target_month.isin(TEAM_MONTHS).all():
         raise ValueError('months_outside_2006_2021')
-    return [{'model': m, 'input_set': s, 'months': int(g.ic.notna().sum()), 'all_192_months': int(g.ic.notna().sum()) == len(TEAM_MONTHS),
-             'mean_ic': float(g.ic.mean()), 'icir': float(g.ic.mean() / g.ic.std(ddof=1))} for (m, s), g in d.groupby(['model', 'input_set'])]
+    ic = pd.to_numeric(d.ic, errors='coerce')
+    if not (np.isfinite(ic) & ic.abs().le(1)).all():
+        raise ValueError('ic_must_be_finite_within_-1_1')
+    for (m, s), g in d.groupby(['model', 'input_set']):
+        if len(g) != len(TEAM_MONTHS):
+            raise ValueError(f'months_must_be_192:{m}:{s}:{len(g)}')
+    want = d.target_month.map(common_counts(root) if counts is None else counts)
+    differ = d[pd.to_numeric(d.n, errors='coerce').ne(want)]
+    if len(differ):
+        raise ValueError(f'n_differs_from_common_sample:{len(differ)}_rows:first_{differ.target_month.iloc[0]}')
+    return [{'model': m, 'input_set': s, 'months': len(g), 'mean_ic': float(g.ic.mean()), 'icir': float(g.ic.mean() / g.ic.std(ddof=1))}
+            for (m, s), g in d.groupby(['model', 'input_set'])]
+
+
+def selection_device(root: Path, run: str) -> str | None:
+    """outputs/tuning/<run>의 저장된 선정 결과를 만든 장치(없으면 None)."""
+    for n in ('seeds', 'options', 'grid'):
+        chosen = (read(root / 'outputs/tuning' / run / f'{n}.json') or {}).get('chosen') or {}
+        if chosen.get('device'):
+            return chosen['device']
+    return None
 
 
 def sha(path: Path) -> str:
@@ -289,6 +332,11 @@ def main(argv=None) -> int:
     picked = bool(a.steps or a.preset or a.all)
     steps = choose(spec, a.steps, a.preset, a.all, a.skip) if picked else spec['steps']
     show(ROOT, spec, steps, run)
+    stored, writes = selection_device(ROOT, run), [s['name'] for s in steps if s['name'] in SELECTION_WRITES]
+    if picked and a.execute and writes and stored and stored != a.device:
+        print(f"\n멈춤: {', '.join(writes)} 단계가 저장된 선정 결과(outputs/tuning/{run}, {stored}로 만듦)를 {a.device} 결과로 덮어쓴다."
+              f" 다시 돌리려면 --run에 새 이름을 주고, 같은 표를 다시 만들려면 --device {stored}를 붙인다.")
+        return 1
     if not (picked and a.execute):
         print('묶음:', '; '.join(f"{k} = {', '.join(v)}" for k, v in spec['presets'].items()))
         print('실행하려면 --steps·--preset·--all 가운데 하나와 --execute를 붙인다.')

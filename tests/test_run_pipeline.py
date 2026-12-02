@@ -147,24 +147,45 @@ class PredictionFileTests(unittest.TestCase):
 
 class TeamTests(unittest.TestCase):
     def test_format(self):
-        good = pd.DataFrame({'target_month': rp.TEAM_MONTHS, 'model': 'M', 'input_set': 'base', 'ic': np.linspace(-.1, .3, 192)})
+        counts = {m: 600 + i for i, m in enumerate(rp.TEAM_MONTHS)}
+        good = pd.DataFrame({'target_month': rp.TEAM_MONTHS, 'model': 'M', 'input_set': 'base', 'n': list(counts.values()),
+                             'ic': np.linspace(-.1, .3, 192)})
         late = good.copy()
         late.loc[0, 'target_month'] = '2022-01'
+        wide, nan, fewer = good.copy(), good.copy(), good.copy()
+        wide.loc[5, 'ic'] = 1.2
+        nan.loc[5, 'ic'] = np.inf
+        fewer.loc[7, 'n'] -= 1                       # 빈 특징이 있는 행을 지우고 채점한 경우
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / 'outputs/model_results/x/monthly_ic.csv'
             path.parent.mkdir(parents=True)
 
             def check(t):
                 t.to_csv(path, index=False)
-                return rp.team_result(Path(d), 'team_x')
+                return rp.team_result(Path(d), 'team_x', counts)
 
             r = check(good)[0]
-            self.assertTrue(r['all_192_months'])
+            self.assertEqual(r['months'], 192)
             self.assertAlmostEqual(r['mean_ic'], .1)
-            self.assertFalse(check(good.iloc[:100])[0]['all_192_months'])
-            for bad in (good.drop(columns='ic'), pd.concat([good] * 2), late):
+            two = pd.concat([good, good.assign(model='N')])
+            self.assertEqual([x['model'] for x in check(two)], ['M', 'N'])
+            for bad in (good.drop(columns='ic'), good.drop(columns='n'), pd.concat([good] * 2), late, good.iloc[:100], good.iloc[:0],
+                        wide, nan, fewer, pd.concat([good, good.assign(model='N').iloc[:191]]),
+                        good.assign(model=np.nan), good.assign(input_set=np.nan), good.assign(model='  '), good.assign(input_set=''),
+                        pd.concat([good, good.assign(model=np.nan)])):                   # 이름 없는 묶음이 조용히 빠지지 않게
                 with self.assertRaises(ValueError):
                     check(bad)
+
+
+class SelectionGuardTests(unittest.TestCase):
+    def test_stored_selection_is_not_overwritten_by_another_device(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            folder = root / 'outputs/tuning/v1'
+            folder.mkdir(parents=True)
+            (folder / 'seeds.json').write_text(json.dumps({'chosen': {'device': 'cpu'}}), encoding='utf-8')
+            self.assertEqual(rp.selection_device(root, 'v1'), 'cpu')
+            self.assertIsNone(rp.selection_device(root, 'other'))
 
 
 if __name__ == '__main__':

@@ -89,8 +89,8 @@ groups:
   source: 에프앤가이드 DataGuide
   url: https://www.dataguide.co.kr
   collected: 2026-11-03, 2026-11-23
-  redistribution: 유료 데이터베이스. 이용 조건 확인 필요
-  recollect: DataGuide(가이드 4-4)
+  redistribution: 이용 조건은 학교 IP(교내 네트워크)에서만 접속하는 유료 데이터베이스. 제출·공유 범위는 확인 중
+  recollect: 교내 네트워크에서 DataGuide에 접속해 내려받기(가이드 4-4)
   used_in: 최종 계산에 쓰지 않음
 - match: ['data/raw/external_data/*.xlsx', 'data/raw/external_data/test_sealed/*.xlsx']
   kind: dataguide
@@ -99,8 +99,8 @@ groups:
   url: https://www.dataguide.co.kr
   collected: 2026-11-03, 2026-11-23
   available_from: 재무는 그 보고서의 DART 최초 접수일부터(그 달 마지막 거래일 이후 접수면 다음 달), 결산 뒤 18개월까지. 업종은 사업보고서 접수일
-  redistribution: 유료 데이터베이스. 이용 조건 확인 필요(재배포가 제한되면 이 목록과 재수집 절차로 대신)
-  recollect: DataGuide에서 가이드 4-4의 항목 코드로 내려받기
+  redistribution: 이용 조건은 학교 IP(교내 네트워크)에서만 접속하는 유료 데이터베이스. 제출·공유 범위는 확인 중(제한되면 원자료 대신 이 목록과 재수집 절차로 대신)
+  recollect: 교내 네트워크에서 DataGuide에 접속해 가이드 4-4의 항목 코드로 내려받기
   checks: 같은 (회사, 회계연도, 분기)의 값이 파일끼리 다르면 멈춤. 자산 − 부채 = 자본이 1% 넘게 어긋나면 쓰지 않음
   used_in: 자기자본(B/M), 재무 피처, 금융업 판정
 - match: [data/raw/opendart]

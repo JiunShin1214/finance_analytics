@@ -53,14 +53,16 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt    
 .\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset predict --execute
 # 다시 학습해 저장된 모델과 비교하고 예측. 약 35분(CPU). 기본은 GPU, --device cpu를 붙이면 CPU
 .\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset reproduce --execute
-# 모델을 고르는 과정(모델 비교와 튜닝). 약 14시간
-.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset selection --run rerun --execute
-# 고른 단계만 / 오래 걸리는 단계를 빼고 전부
-.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --steps models,inputs --run rerun --execute
-.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --all --skip tuning,leak_truncation --execute
+# 모델을 고르는 과정(모델 비교와 튜닝). 보고서의 선정 표는 CPU로 만들었으므로 CPU로, 새 실행 이름으로 돌린다. 약 14시간
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset selection --run rerun --device cpu --execute
+# 고른 단계만 / 모델 선정과 오래 걸리는 단계를 빼고 전부
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --steps models,inputs --run rerun --device cpu --execute
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --all --skip models,inputs,tuning,leak_truncation --execute
 ```
 
 - 단계·순서·예상 시간은 `config/pipeline.yaml`에 있다. 모델을 고르는 단계(1~9)는 2021년까지의 표만 쓴다.
+- 제출 모델(GPU)을 다시 학습하는 것은 `--preset reproduce`(기본 cuda)이고, 모델 선정 표(CPU)를 다시 만드는 것은 `--preset selection --run <새 이름> --device cpu`다.
+  저장된 선정 결과(`outputs/tuning/final`)와 다른 장치로 같은 이름의 models·inputs·tuning을 실행하면 덮어쓰기 전에 멈춘다.
 - 필요한 입력이 없는 단계는 이유를 적고 건너뛴다. 건너뛴 필수 단계가 있거나 실패하면 종료 코드가 1이고, 실패하면 멈춘다. 팀원 실험은 입력이
   없어도 전체 결과에 영향을 주지 않는다.
 - 기록: `outputs/pipeline/<시각>/`(어떤 코드로 실행했는지 코드 해시, 단계별 로그). 요약은 `outputs/final/run_summary.json`.
@@ -143,6 +145,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt    
 3. 조회 → 다운로드 → CSV → 받은 이름 그대로 `data/raw/external_data/`.
 
 ### 4-4. DataGuide
+DataGuide는 학교 IP(교내 네트워크)에서만 접속할 수 있는 유료 데이터베이스다. 교내에서 접속해 아래 항목 코드로 내려받는다.
 종류마다 아래 항목 코드가 파일 머리(처음 20줄)에 모두 있어야 한다. 한 파일에 여러 종류가 함께 있어도 된다.
 같은 종류 파일이 여럿이면 이어 붙이고, 겹치는 (회사, 회계연도, 분기)의 값이 다르면 멈춘다.
 점검 명령: `.\.venv\Scripts\python.exe -B -X utf8 -m src.preprocessing.dataguide_files --include-test --values`

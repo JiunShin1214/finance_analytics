@@ -36,10 +36,10 @@ py -3.12 -m venv .venv
 # 다시 학습해 저장된 모델과 비교하고 예측. XGBoost는 기본이 GPU(cuda), --device cpu를 붙이면 CPU
 .\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset reproduce --execute
 .\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset reproduce --device cpu --execute
-# 모델 선정 과정(모델 비교와 튜닝). CPU 약 14시간. 새 이름을 주면 처음부터 다시 돌린다
-.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset selection --run rerun --execute
+# 모델 선정 과정(모델 비교와 튜닝). 저장된 선정 결과는 CPU로 만들었으므로 CPU로, 새 이름으로 돌린다. 약 14시간
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset selection --run rerun --device cpu --execute
 # 고른 단계만
-.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --steps models,inputs --run rerun --execute
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --steps models,inputs --run rerun --device cpu --execute
 # 테스트
 .\.venv\Scripts\python.exe -B -X utf8 -m unittest discover -s tests -p 'test_*.py'
 ```
@@ -48,6 +48,8 @@ py -3.12 -m venv .venv
 - 장치: `--device cuda`(기본) 또는 `cpu`. LightGBM·선형은 항상 CPU다. GPU를 못 쓰는데 `cuda`면 학습 단계에서 멈추고 `--device cpu`를 안내한다.
   `requirements.txt`의 XGBoost 3.4.1은 CUDA 13용이라 NVIDIA 드라이버 580 이상이 필요하다. 드라이버가 낮으면 `--device cpu`를 쓴다.
   장치·GPU 종류·운영체제가 다르면 다시 학습한 모델이 조금 다를 수 있고, 얼마나 다른지 출력한다. 예측은 언제나 저장된 모델로 한다.
+- 제출 모델(GPU)을 다시 학습하는 것은 `--preset reproduce`(기본 cuda), 모델 선정 표(CPU)를 다시 만드는 것은 `--preset selection --run <새 이름> --device cpu`다.
+  저장된 선정 결과(`outputs/tuning/final`)와 다른 장치로 같은 이름의 models·inputs·tuning을 실행하면 덮어쓰기 전에 멈춘다.
 - 단계는 [config/pipeline.yaml](config/pipeline.yaml)에 있다: 학습용 표 → 가설 검정 → baseline·모델 비교 → 입력 선택 → 튜닝 → 가설별 기여 →
   최종 선정 → 결측 비교 → 검증 예측 → 최종 표·학습·예측 → 분석 → 누수 점검 → 실행 요약. 단계마다 예상 시간, 필요한 입력, 2022년 이후 자료를
   쓰는지가 적혀 있다.
@@ -396,9 +398,18 @@ python -m src.pipeline --stage h1-mean-tests --execute
 칸은 `config/pipeline.yaml`의 `team` 아래 6개다: `h2`, `h4`, `mlp`, `catboost`, `ebm`, `rank_average`. 다른 실험이면 같은 모양으로 한 줄을 더한다.
 
 1. 코드를 `src/team/<이름>/`에 두고 `python -m src.team.<이름>.<모듈> ...` 한 줄로 실행되게 한다. 2022년 이후 자료는 읽지 않고, 모델·설정은 검증(2006~2021) IC로만 고른다.
-2. 결과를 `outputs/model_results/<칸 이름>/monthly_ic.csv`에 저장한다(예: `outputs/model_results/mlp/monthly_ic.csv`). 사람 이름 폴더가 아니라 칸 이름 폴더여야 파이프라인이 읽는다. 열은 `target_month, model, input_set, ic`, 모델마다 2006-01~2021-12의 192개월이고, 같은 달·모델·입력이 두 번 나오면 안 된다.
+2. 결과를 `outputs/model_results/<칸 이름>/monthly_ic.csv`에 저장한다(예: `outputs/model_results/mlp/monthly_ic.csv`). 사람 이름 폴더가 아니라 칸 이름 폴더여야 파이프라인이 읽는다. 열은 `target_month, model, input_set, n, ic`다. 통과 조건은 다섯 가지다.
+   - `model`·`input_set`에 이름이 있다(결측·빈 칸·공백만 있는 칸은 실패).
+   - 모델·입력마다 2006-01~2021-12의 192개월이 모두 있고, 같은 달·모델·입력은 한 줄씩이다.
+   - `ic`는 유한한 값이고 −1~1 안에 있다.
+   - `n`(그 달 채점한 종목 수)이 공통 채점 표본(133,876행)의 그 달 종목 수와 같다. 아래 코드의 `mt.monthly_ic`가 내는 `n`을 그대로 쓰면 된다. 빈 특징이 있는 행을 지우고 채점하면 여기서 걸린다.
+   - 파일이 비어 있지 않다.
+
+   평가 표본은 공통 함수(`mt.validation_rows`)로 만들고, 자동 검사는 달별 채점 종목 수를 대조한다. 종목·목표월 키까지 맞추기 위해 예측도
+   `outputs/model_results/<칸 이름>/predictions.parquet`(열 `stock_id, target_month, model, input_set, score`)로 함께 저장한다. 팀원 결과를
+   합칠 때 이 키를 공통 표본과 한 번 대조하고, 그 키로 정답을 붙여 다시 채점한다. 순위 평균(rank_average)도 이 파일로 만든다.
 3. `config/pipeline.yaml`에서는 자기 칸의 `commands`(명령)와 `requires`(꼭 있어야 하는 파일)만 채운다. 다른 줄은 공용이라 고치지 않는다. 명령은 `python -m` 뒤의 부분만 쓴다. 예: `mlp: {commands: ["src.team.<이름>.mlp --execute"], requires: [data/processed/base_features.parquet]}`. 비어 있거나 입력이 없으면 이유를 적고 건너뛴다.
-4. `python -m src.run_pipeline --steps team_mlp`로 실행할 수 있는지 보고, `--execute`를 붙여 실행한다. 결과는 `outputs/final/run_summary.json`에 들어간다.
+4. `python -m src.run_pipeline --steps team_mlp,summary`로 실행할 수 있는지 보고, `--execute`를 붙여 실행한다. 형식 검사는 team_mlp 단계가 하고, 모델·입력별 평균 IC·ICIR은 summary 단계가 `outputs/final/run_summary.json`에 쓴다.
 
 같은 입력, 같은 학습·검증 구간, 같은 채점을 쓰려면:
 
@@ -411,5 +422,8 @@ cols = bmr.input_sets('boosting')['base+h1+h3+h4']   # sigma는 x_sigma_span12·
 for fold in mt.plan_folds(config['MODEL_GRID']):     # 16개
     rows = mt.fold_rows(prep, fold)                  # fit(학습), inner(직전 1년), out(채점하는 해)
 keys = mt.validation_rows(prep, config)              # 채점할 133,876행: stock_id, target_month, y
-ic = mt.monthly_ic(keys.target_month.to_numpy(), score, keys.y.to_numpy()).ic   # score = keys와 같은 순서의 예측
+t = mt.monthly_ic(keys.target_month.to_numpy(), score, keys.y.to_numpy()).reset_index()   # score = keys와 같은 순서의 예측. 열: target_month, n, ic
+name = {'model': 'MLP', 'input_set': 'base+h1+h3+h4'}
+t.assign(**name)[['target_month', 'model', 'input_set', 'n', 'ic']].to_csv('outputs/model_results/mlp/monthly_ic.csv', index=False)
+keys.assign(**name, score=score)[['stock_id', 'target_month', 'model', 'input_set', 'score']].to_parquet('outputs/model_results/mlp/predictions.parquet', index=False)
 ```
