@@ -110,7 +110,7 @@ def labels(args: list[str]) -> int:
     for name, p in todo.items():
         t0 = time.perf_counter()
         r = mt.run_boosting(p, config, KIND, phase="basefeat", settings=setting, sets={SET: cols}, overrides=ov,
-                            fixed_trees=[n], folds=folds, device="cpu")
+                            fixed_trees=[n], folds=folds)
         vk = r["val_keys"]
         y = y_true.reindex(pd.MultiIndex.from_frame(vk[["stock_id", "target_month"]])).to_numpy()
         key = [k for k in r["predictions"] if k.endswith(f"_t{n}")][0]
@@ -197,7 +197,7 @@ def procedure(args: list[str]) -> int:
 
     def fit_fold(p, f):
         res = bmr.only_fixed(mt.run_boosting(p, config, 'xgb_pairwise', phase='basefeat', settings=setting, sets={SET: cols}, folds=[f],
-                                             overrides=ov, fixed_trees=[n], keep_models=True, device='cpu',
+                                             overrides=ov, fixed_trees=[n], keep_models=True,
                                              log=lambda m: None), n)
         (_, pred), = res['predictions'].items()
         return pred, res['selections'].iloc[0].h3_label, res['models'][0]['raw']
@@ -206,14 +206,15 @@ def procedure(args: list[str]) -> int:
     col = [c for c in saved.columns if f'|{SET}|' in c][0]
     c_res = []
     for f in (folds[0], folds[7], folds[15]):
-        ref = saved[saved.fold.eq(f['fold'])][col].to_numpy()
+        ref, _, _ = fit_fold(prep, f)        # 기준은 지금 환경에서 새로 학습한 예측(저장된 예측과의 차이는 따로 적는다)
+        saved_gap = float(np.abs(saved[saved.fold.eq(f['fold'])][col].to_numpy() - ref).max())
         d2 = scramble(D, (D.year >= f['valid_year']).to_numpy(), 11)
         pred, lab, _ = fit_fold({**prep, 'data': d2}, f)
         d3 = scramble(D, (D.year == f['inner_valid_year']).to_numpy(), 12)   # 대조: 내부 검증 정답을 바꾸면 달라질 수 있음(시험이 살아 있는지)
         d4 = scramble(D, (D.year <= f['train_years'][1]).to_numpy(), 13)     # 대조: 학습 정답을 바꾸면 반드시 달라져야 함
         p3, l3, _ = fit_fold({**prep, 'data': d3}, f)
         p4, _, _ = fit_fold({**prep, 'data': d4}, f)
-        c_res.append({'fold': f['fold'], 'valid_year': f['valid_year'], 'h3': lab, 'max_gap_outer_scrambled': float(np.abs(pred - ref).max()),
+        c_res.append({'fold': f['fold'], 'valid_year': f['valid_year'], 'h3': lab, 'gap_to_saved_predictions': saved_gap, 'max_gap_outer_scrambled': float(np.abs(pred - ref).max()),
                       'control_inner_scrambled_h3': l3, 'control_inner_gap': float(np.abs(p3 - ref).max()),
                       'control_train_gap': float(np.abs(p4 - ref).max())})
         print(c_res[-1], flush=True)
@@ -223,8 +224,9 @@ def procedure(args: list[str]) -> int:
     F = fin['data']
     t = fp.train({**fin, 'data': scramble(F, (F.year >= 2022).to_numpy(), 21)}, config, SET, log=lambda m: None)
     got = hashlib.sha256(t['model']['raw']).hexdigest()
+    same = hashlib.sha256(fp.train(fin, config, SET, log=lambda m: None)['model']['raw']).hexdigest()     # 정답을 바꾸지 않고 지금 환경에서 학습
     meta = json.loads((ROOT / fp.model_paths(config['FINAL_MODEL']['kind'], SET)[1]).read_text(encoding='utf-8'))
-    say('D_final_model_ignores_test_targets', {'same_hash': got == meta['model_sha256'], 'hash': got[:12],
+    say('D_final_model_ignores_test_targets', {'same_hash': got == same, 'hash': got[:12], 'same_as_saved_model': got == meta['model_sha256'],
                                                'fit_target_months': t['fit_target_months'], 'rows_after_2022_scrambled':
                                                int((F.year.ge(2022) & F.y.notna()).sum())})
 

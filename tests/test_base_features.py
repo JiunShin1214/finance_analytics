@@ -17,6 +17,17 @@ def _daily(dates, r, volume=None, stock='000001', close=None, high=None, amount=
         month=lambda x: x.date.dt.strftime('%Y-%m'))
 
 
+class KospiCoverageTests(unittest.TestCase):
+    def test_missing_index_months_are_listed(self):
+        """2026-12-02: 지수 첫 달 이전은 원래 없으므로 보지 않고, 그 뒤 빠진 달(중간·끝)은 모두 알린다."""
+        level = pd.Series([1.0, 2.0, np.nan, 4.0], index=['2000-02', '2000-03', '2000-04', '2000-05'])
+        months = ['2000-01', '2000-02', '2000-03', '2000-04', '2000-05', '2000-06']
+        self.assertEqual(base.kospi_months_missing(level, months), ['2000-04', '2000-06'])
+        self.assertEqual(base.kospi_months_missing(level, months[:4] + ['2000-05'])[:1], ['2000-04'])
+        self.assertEqual(base.kospi_months_missing(level.fillna(3.0), months[:5]), [])
+        self.assertEqual(base.kospi_months_missing(level * np.nan, months[:2]), months[:2])
+
+
 class GuardTests(unittest.TestCase):
     def test_test_period_paths_blocked(self):
         for p in ('data/raw/external_data/test_sealed/x.xlsx', 'data/raw/test_2022_2025__adjusted_monthly_return.csv'):

@@ -306,7 +306,7 @@ MODEL_SELECTION_SKIP: [pairs]
 TRAIN_WINDOWS:
   rolling_years: [10, 5]
   fixed_inner_year: 2013     # 보기만: 2001~2012 학습·2013 내부 검증 모델 하나로 2014~2021 예측
-# 고정한 최종 모델(src/final_predict.py). 모델 선정 결과(outputs/tuning/v7/seeds.json·windows.json, 2026-12-01)를 옮긴 값이다.
+# 고정한 최종 모델(src/final_predict.py). 모델 선정 결과(outputs/tuning/final/seeds.json·windows.json, 2026-12-01)를 옮긴 값이다.
 FINAL_MODEL:
   kind: xgb_pairwise
   input_set: base+h1+h3+h4

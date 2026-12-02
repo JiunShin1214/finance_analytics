@@ -152,14 +152,23 @@ class InputSchemaTests(unittest.TestCase):
                     load_fixture(root, config)
 
     def test_column_order_and_set_across_variables_and_periods(self):
+        """2026-12-02: 같은 종목이 순서만 다르면 열 이름대로 맞춰 읽고, 종목이 다르면 더해진·빠진 종목을 알리고 멈춘다."""
+        swap = lambda rows: rows[0].__setitem__(slice(1, 3), rows[0][1:3][::-1])   # 머리만 바꿈: 값은 열 이름을 따라간다
         for period in DEVELOPMENT_MONTHS:
-            for change in [lambda rows: rows[0].__setitem__(slice(1, 3), rows[0][1:3][::-1]),
-                           lambda rows: rows[0].__setitem__(1, "999999")]:
-                with self.subTest(period=period), fixture() as (root, config):
-                    path = root / config["PATHS"]["wide_csv"][period]["isin"]
-                    edit_csv(path, change)
-                    with self.assertRaisesRegex(ValueError, "stock columns/order mismatch"):
-                        load_fixture(root, config, tuple(DEVELOPMENT_MONTHS))
+            with self.subTest(period=period, case="order"), fixture() as (root, config):
+                edit_csv(root / config["PATHS"]["wide_csv"][period]["isin"], swap)
+                panel = load_fixture(root, config, tuple(DEVELOPMENT_MONTHS)).set_index(["stock_id", "month"])
+                self.assertEqual(panel.attrs["stock_columns"], ("000020", "0120G0", "0126Z0"))
+                month = DEVELOPMENT_MONTHS[period][0]
+                self.assertEqual(panel.loc[("0120G0", month), "isin"], "NA")      # 바뀐 파일에서 0120G0 열의 값
+                self.assertTrue(pd.isna(panel.loc[("000020", month), "isin"]))
+                self.assertEqual(panel.loc[("0126Z0", month), "isin"], "NaN")
+                other = DEVELOPMENT_MONTHS["train_2001_2021" if period == "warmup_2000" else "warmup_2000"][0]
+                self.assertEqual(panel.loc[("000020", other), "isin"], "NA")      # 다른 묶음은 그대로
+            with self.subTest(period=period, case="set"), fixture() as (root, config):
+                edit_csv(root / config["PATHS"]["wide_csv"][period]["isin"], lambda rows: rows[0].__setitem__(1, "999999"))
+                with self.assertRaisesRegex(ValueError, r"stock_columns_differ: added 1 \['999999'\], missing 1 \['000020'\]"):
+                    load_fixture(root, config, tuple(DEVELOPMENT_MONTHS))
 
     def test_units_mapping_and_panel_key_integrity(self):
         with fixture() as (root, config):

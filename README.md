@@ -16,11 +16,14 @@
 | 입력 | 기본 피처 + H1 + H3 + H4, 30개. H2는 검증에서 도움이 확인되지 않아 제외 |
 | 입력 변환 | 매달 순위 [−1, 1]. 시장 공통 4개·H4 두 열은 값 그대로, 빈 칸은 0 |
 | 고른 방법 | 2006~2021년 검증의 평균 월별 IC가 가장 높은 것을 단계별로 선택(입력 → 모델·학습률·트리 수 → 규제·추출 → 시드 5개 평균 → 학습 창) |
-| 학습 | 목표월 2001~2020(2001-01·02 제외). 2021년은 H3 감쇠계수를 고르는 데만 사용(span 12개월) |
+| 학습 | 목표월 2001~2020(2001-01·02 제외). 2021년은 H3 감쇠계수를 고르는 데만 사용(제출한 GPU 모델은 span 36개월, 같은 설정을 CPU로 학습하면 12개월) |
 | 예측 | 2022년 이후는 저장된 모델로 예측만 하고 다시 학습하지 않는다 |
 | 검증 | 2006~2021년 16개 해. Y년은 2001~Y−2년으로 학습하고 Y−1년으로 H3 감쇠계수를 골라 예측 |
 
 ### 실행
+
+`data/` 폴더(팀 공유 드라이브에서 받음)와 `models/final/`을 프로젝트 폴더 안에 둔다. 경로는 모두 프로젝트 폴더 기준이고 노트북은 쓰지 않는다.
+자료 받는 곳, 2026년 자료 넣는 법, 장치별 차이, 알려진 한계는 실행 가이드 [FINAL_RUN_GUIDE.md](FINAL_RUN_GUIDE.md)에 있다.
 
 ```powershell
 py -3.12 -m venv .venv
@@ -30,16 +33,21 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline
 # 저장된 모델로 예측: 원자료 → 최종 표 → 예측 → 실행 요약. 약 25분
 .\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset predict --execute
-# 다시 학습해 저장된 모델과 같은지 확인하고 예측. 약 35분
+# 다시 학습해 저장된 모델과 비교하고 예측. XGBoost는 기본이 GPU(cuda), --device cpu를 붙이면 CPU
 .\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset reproduce --execute
-# 모델 선정 과정(모델 비교와 튜닝). 약 14시간. 새 이름을 주면 처음부터 다시 돌린다
-.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset selection --run v8 --execute
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset reproduce --device cpu --execute
+# 모델 선정 과정(모델 비교와 튜닝). CPU 약 14시간. 새 이름을 주면 처음부터 다시 돌린다
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset selection --run rerun --execute
 # 고른 단계만
-.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --steps models,inputs --run v8 --execute
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --steps models,inputs --run rerun --execute
 # 테스트
 .\.venv\Scripts\python.exe -B -X utf8 -m unittest discover -s tests -p 'test_*.py'
 ```
 
+- Linux·Colab 터미널·GPU 서버: `.\.venv\Scripts\python.exe` 대신 `.venv/bin/python`(Colab은 `python`)을 쓴다. 나머지 명령은 같다.
+- 장치: `--device cuda`(기본) 또는 `cpu`. LightGBM·선형은 항상 CPU다. GPU를 못 쓰는데 `cuda`면 학습 단계에서 멈추고 `--device cpu`를 안내한다.
+  `requirements.txt`의 XGBoost 3.4.1은 CUDA 13용이라 NVIDIA 드라이버 580 이상이 필요하다. 드라이버가 낮으면 `--device cpu`를 쓴다.
+  장치·GPU 종류·운영체제가 다르면 다시 학습한 모델이 조금 다를 수 있고, 얼마나 다른지 출력한다. 예측은 언제나 저장된 모델로 한다.
 - 단계는 [config/pipeline.yaml](config/pipeline.yaml)에 있다: 학습용 표 → 가설 검정 → baseline·모델 비교 → 입력 선택 → 튜닝 → 가설별 기여 →
   최종 선정 → 결측 비교 → 검증 예측 → 최종 표·학습·예측 → 분석 → 누수 점검 → 실행 요약. 단계마다 예상 시간, 필요한 입력, 2022년 이후 자료를
   쓰는지가 적혀 있다.
@@ -47,9 +55,10 @@ py -3.12 -m venv .venv
   튜닝 결과와 같은지 확인한다.
 - 필요한 입력이 없는 단계는 이유를 적고 건너뛴다. 실패하면 멈추고 로그 위치를 알려 준다. 기록은 `outputs/pipeline/<시각>/`.
 - `data/`와 `models/`는 Git에 없다. 원자료, 공시 표 2개(`data/interim/dart_filings.parquet`, `dart_equity_facts.parquet`),
-  팀원이 만든 H2·H4 표(`data/processed/h2.parquet`, `h4_epu_current.parquet`), 모델 파일(`models/final/`)을 따로 받아 같은 위치에 둔다.
+  팀원이 만든 H2·H4 학습용 표(`data/processed/h2.parquet`, `h4_epu_current.parquet`)는 팀 공유 드라이브의 `data` 폴더에 함께 있다
+  (파이프라인이 다시 만들지 않음, 가이드 2-1·5절). 모델 파일(`models/final/`)도 따로 받아 같은 위치에 둔다.
   계산은 DART 원문을 열지 않는다.
-- 최종 표는 새로 만든 과거 값이 기존 표와 다르면 바꾸지 않고 멈춘다. 예측은 모델 파일 해시가 기록과 다르면 멈춘다.
+- 최종 표는 새로 만든 과거 값이 기존 표와 다르면 바꾸지 않고 멈춘다(소수점 끝자리 차이는 건수만 적는다). 예측은 모델 파일 해시가 기록과 다르면 멈춘다.
 - 결과 파일: `outputs/final/predict/<시각>/`의 `predictions_self_test.csv`(2022-01~2025-12), 2026년 자료가 있으면 `predictions.csv`(2026-01~06).
   전체 요약은 `outputs/final/run_summary.json`.
 - 2026년 교수님 CSV의 형식과 예측 파일의 열 형식은 확정 전이다.

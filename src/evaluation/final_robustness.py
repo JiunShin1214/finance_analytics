@@ -5,7 +5,9 @@ drop  : 공개 시점이 확인되지 않은 입력을 뺀 최종 세트의 검�
 seeds : pairwise 짝 추출 시드 1~4(시드 0 = 본 실행)로 최종 세트 검증 IC의 흔들림.
 light : 저장된 예측만 사용 — 블록 부트스트랩 구간, 거래비용, 크기별 IC, 빈 수익률 민감도, 약한 달의 피처 단독 IC, 10분위 그림.
 
-실행: python -m src.evaluation.final_robustness <drop|seeds|light> <검증 결과 폴더> <테스트 예측 폴더> <출력 폴더>
+실행: python -m src.evaluation.final_robustness light <검증 결과 폴더> <테스트 예측 폴더> <출력 폴더>
+      python -m src.evaluation.final_robustness <drop|seeds> <검증 결과 폴더> <출력 폴더>   (다시 학습은 검증 기간만 써서 테스트 예측 폴더가 필요 없다.
+      예전처럼 테스트 예측 폴더를 넣어도 읽지 않고 넘어간다)
 출력: <출력 폴더>/robustness_<단계>.json (light는 figures/decile_returns.png도). drop·seeds는 변형 하나가 끝날 때마다 저장하고 이어서 돈다.
 """
 from __future__ import annotations
@@ -57,7 +59,7 @@ def fit(prep: dict, config: dict, name: str, cols: list[str], seed: int) -> pd.S
     ov = {**fv.overrides(config), 'seed': seed}
     setting = [(KIND, target, loss, int(run['depth']), float(run['learning_rate']))]
     res = bmr.only_fixed(mt.run_boosting(prep, config, KIND, phase='basefeat', settings=setting, sets={name: cols}, overrides=ov,
-                                         fixed_trees=[n], keep_models=False, device='cpu', log=lambda m: None), n)
+                                         fixed_trees=[n], keep_models=False, log=lambda m: None), n)
     (_, pred), = res['predictions'].items()
     k = res['val_keys']
     return mt.monthly_ic(k.target_month.to_numpy(), pred, k.y.to_numpy()).ic
@@ -183,9 +185,10 @@ def feature_ic(d: pd.DataFrame, months: pd.Series) -> dict:
 
 def decile_figure(tables: dict, path: Path) -> None:
     import matplotlib
+    from src.evaluation.model_figures import _korean_font
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
-    plt.rcParams.update({'font.family': 'Malgun Gothic', 'axes.unicode_minus': False})
+    plt.rcParams.update({'font.family': _korean_font(), 'axes.unicode_minus': False})
     fig, axes = plt.subplots(1, 2, figsize=(11, 4), sharey=True)
     for ax, (title, tab) in zip(axes, tables.items()):
         x = np.arange(10)
@@ -235,9 +238,15 @@ def light(vfolder: Path, tfolder: Path, out: Path) -> None:
 
 
 def main() -> int:
-    step, v, t, out = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4])
-    out.mkdir(parents=True, exist_ok=True)
-    light(v, t, out) if step == 'light' else retrain(step, v, out)
+    step, *paths = sys.argv[1:]
+    if step == 'light':
+        v, t, out = map(Path, paths)
+        out.mkdir(parents=True, exist_ok=True)
+        light(v, t, out)
+    else:      # drop·seeds: <검증 폴더> <출력 폴더>. 예전 4개 인자 형식(중간에 테스트 예측 폴더)도 받되 읽지 않는다
+        v, out = Path(paths[0]), Path(paths[-1])
+        out.mkdir(parents=True, exist_ok=True)
+        retrain(step, v, out)
     return 0
 
 

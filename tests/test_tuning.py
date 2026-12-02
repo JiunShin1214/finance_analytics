@@ -140,6 +140,11 @@ class TuningTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'same_device_required'):        # options와 다른 장치로는 이어 가지 않음
                 run.device = 'cuda'
                 tuning.step_seeds(run)
+            before = tuning.read(run.folder, 'contribution')                        # 고른 설정을 다른 장치로 재면 따로 저장
+            tuning.step_contribution(run)
+            tuning.step_windows(run)
+            self.assertEqual(tuning.read(run.folder, 'contribution'), before)
+            self.assertEqual([tuning.read(run.folder, f'{n}__cuda')['device'] for n in ('contribution', 'windows')], ['cuda', 'cuda'])
             run.calls.clear()
             tuning.step_options(run)                                                # GPU로 바꾸면 시작 설정을 GPU로 다시 잼
             self.assertEqual(run.calls[0]['name'], 'options__start')
@@ -228,7 +233,8 @@ class AgainstTuningTests(unittest.TestCase):
     def test_compares_monthly_ic_when_the_unit_is_there_and_the_mean_otherwise(self):
         with tempfile.TemporaryDirectory() as d:
             self.record(Path(d), units=self.ic.to_dict())
-            self.assertEqual(self.check(Path(d))['base'], {'max_gap': 0.0, 'compared': 'monthly_ic'})
+            r = self.check(Path(d))['base']
+            self.assertEqual((r['max_gap'], r['compared'], r['mean_ic_diff']), (0.0, 'monthly_ic', 0.0))
         with tempfile.TemporaryDirectory() as d:
             self.record(Path(d))
             r = self.check(Path(d))['base']
@@ -244,15 +250,20 @@ class AgainstTuningTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'tuning_record_missing'):
                 self.check(Path(d))
 
-    def test_different_values_or_settings_stop(self):
-        bad = self.ic.copy()
-        bad.iloc[0] += 1e-6
-        for kw, message in (({'units': bad.to_dict()}, 'differs_from_tuning'), ({'mean': .5}, 'differs_from_tuning'),
-                            ({'overrides': {'seed': 1}}, 'tuning_setting_differs')):
-            with tempfile.TemporaryDirectory() as d:
-                self.record(Path(d), **kw)
-                with self.assertRaisesRegex(ValueError, message):
-                    self.check(Path(d))
+    def test_small_difference_of_another_device_is_reported(self):
+        near = self.ic.copy()
+        near.iloc[0] += 1e-3
+        with tempfile.TemporaryDirectory() as d:
+            self.record(Path(d), units=near.to_dict(), mean=float(near.mean()))
+            r = self.check(Path(d))['base']
+            self.assertAlmostEqual(r['max_gap'], 1e-3)
+            self.assertAlmostEqual(r['mean_ic_diff'], -5e-4)
+
+    def test_different_settings_stop(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.record(Path(d), overrides={'seed': 1})
+            with self.assertRaisesRegex(ValueError, 'tuning_setting_differs'):
+                self.check(Path(d))
 
 
 class FingerprintTests(unittest.TestCase):

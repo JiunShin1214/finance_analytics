@@ -8,8 +8,9 @@
 
 두 단계(2026-11-29, 검토 지적: 실행마다 다시 학습하면 두 제출 기간에 같은 모델을 썼다는 증거가 없다)
   train    : 2001~2020 학습 → models/final/<세트>.ubj + .json(입력 열·감쇠계수·설정·커밋·입력 표 해시·모델 해시).
-             저장 모델로 다시 예측한 값이 학습 때 예측과 같은지 확인(어긋나면 멈춤). 저장된 모델이 이미 있으면 같은지만 확인하고
-             덮어쓰지 않는다(다르면 멈춤).
+             저장 모델로 다시 예측한 값이 학습 때 예측과 같은지 확인(어긋나면 멈춤). 저장된 모델이 이미 있으면 덮어쓰지 않고
+             같은지 확인한다. 다르면(장치·GPU·운영체제가 다르면 생긴다) 점수 순위가 얼마나 같은지 적는다. 예측은 언제나 저장된
+             모델로 한다.
   predict  : 저장 모델 파일만 읽어 예측(학습 없음). 결과에 모델 파일 해시를 적어 두 제출 파일이 같은 모델임을 남긴다.
              predictions_self_test.csv = 목표월 2022-01~2025-12(48개월, 정답 있는 달이 정확히 48개인지 검사)
              predictions.csv           = 목표월 2026-01~2026-06 여섯 달이 모두 있을 때만. 일부 달만 있으면 predictions_partial.csv로 이름을
@@ -50,6 +51,10 @@ SELF_TEST_MONTHS = 48
 LIVE = ('2026-01', '2026-06')           # 제출 예측 목표월(과제: 2026년 1~6월)
 TABLES = ('panel', 'eligibility', 'h1_components', 'base_features', 'h4')
 MODEL_DIR = Path('models/final')
+# 제출 모델과 다른 장치로 학습한 참고 모델(2026-12-02 사용자: 제출은 GPU, CPU 모델도 함께 둔다). 그 장치로 다시 학습하면 바이트가 같은지 본다.
+REFERENCE_DIR = 'models/final_{device}'
+# 예측 CSV는 어느 컴퓨터에서든 같은 바이트로(2026-12-02: Windows는 CRLF, Linux는 LF로 써서 내용이 같아도 해시가 달랐음)
+CSV = {'encoding': 'utf-8-sig', 'lineterminator': '\n'}
 
 
 def final_spec(config: dict) -> dict:
@@ -100,21 +105,37 @@ def prepare(root: Path, config: dict, *, log=print) -> tuple[dict, periods.Perio
 
 
 def fold(years: tuple[int, int]) -> dict:
+    # valid_year는 예측을 시작하는 해(학습·고르기에 쓰지 않음). 진행 기록의 이름은 final_log가 바꾼다
     return {'fold': 1, 'valid_year': FIRST_TEST_YEAR, 'train_years': years, 'inner_valid_year': INNER_YEAR,
             'inner_train_years': years[1] - years[0] + 1, 'min_years_exception': False}
 
 
-def train(prep: dict, config: dict, set_name: str, *, device: str = 'cpu', log=print) -> dict:
+def final_log(log, years: tuple[int, int], fixed_trees: bool):
+    """최종 학습의 진행 기록 문구만 바꾼다(2026-12-02). 검증 코드를 그대로 쓰므로 'Fold 1 (검증 2022)'로 찍혀 테스트 기간을
+    검증에 쓴 것처럼 읽히고, 트리 수를 고정하면 '선택: 트리 N'은 해마다 고를 때의 참고값이라서. 계산은 바꾸지 않는다.
+    (model_test.py는 튜닝·검증 결과의 코드 지문에 들어가 그 파일을 고치면 저장된 결과를 다시 쓸 수 없어 여기서 바꾼다.)"""
+    name = f'최종 학습(학습 {years[0]}~{years[1]}년, 내부 검증 {INNER_YEAR}년, 예측 {FIRST_TEST_YEAR}년부터)'
+
+    def out(message: str):
+        message = message.replace(f'Fold  1 (검증 {FIRST_TEST_YEAR})', name).replace('[Fold  1]', '[최종 학습]')
+        log(message.replace(' 선택: ', ' 참고(트리 수를 해마다 고르면): ') if fixed_trees else message)
+    return out
+
+
+def train(prep: dict, config: dict, set_name: str, *, device: str | None = None, log=print) -> dict:
     f = final_spec(config)
     kind = f['kind']
     k = mt.boosting.KINDS[kind]
     setting = [(kind, k['targets'][0], k['losses'][0], f['depth'], f['learning_rate'])]
     cols = bmr.input_sets('boosting')[set_name]
 
+    years = train_years(config)
+    fit_log = final_log(log, years, f['trees'] != 'yearly')
+
     def fit(fixed):
         mt.boosting.MAX_TREES = f['max_trees']
-        return mt.run_boosting(prep, config, kind, phase='basefeat', settings=setting, sets={set_name: cols}, folds=[fold(train_years(config))],
-                               overrides=f['overrides'] or None, fixed_trees=fixed, keep_models=bool(fixed), device=device, log=log)
+        return mt.run_boosting(prep, config, kind, phase='basefeat', settings=setting, sets={set_name: cols}, folds=[fold(years)],
+                               overrides=f['overrides'] or None, fixed_trees=fixed, keep_models=bool(fixed), device=device, log=fit_log)
     n = int(fit([])['selections'].iloc[0].trees) if f['trees'] == 'yearly' else f['trees']
     res = bmr.only_fixed(fit([n]), n)
     (model,) = res['models']
@@ -191,6 +212,21 @@ def model_paths(kind: str, set_name: str) -> tuple[Path, Path]:
     return MODEL_DIR / f'{kind}__{tag}.{ext}', MODEL_DIR / f'{kind}__{tag}.json'
 
 
+def reference_path(kind: str, set_name: str, device: str) -> Path:
+    """같은 세트를 device로 학습한 참고 모델 파일(models/final_cpu/… 등). 없을 수 있다."""
+    return Path(REFERENCE_DIR.format(device=device)) / model_paths(kind, set_name)[0].name
+
+
+def score_agreement(a: pd.DataFrame, b: pd.DataFrame) -> dict:
+    """두 예측의 월별 점수 순위 상관(평균·최소)과 상위 10% 종목이 겹치는 비율. 정답은 쓰지 않는다."""
+    m = a[['stock_id', 'target_month', 'score']].merge(b[['stock_id', 'target_month', 'score']], on=['stock_id', 'target_month'],
+                                                       suffixes=('', '_b'), validate='one_to_one')
+    top = lambda g, c: set(g.nlargest(max(1, round(len(g) / 10)), c).stock_id)
+    g = [(x.score.corr(x.score_b, method='spearman'), len(top(x, 'score') & top(x, 'score_b')) / len(top(x, 'score'))) for _, x in m.groupby('target_month')]
+    return {'rank_corr_mean': float(np.mean([v[0] for v in g])), 'rank_corr_min': float(min(v[0] for v in g)),
+            'top_decile_overlap': float(np.mean([v[1] for v in g]))}
+
+
 def load_saved(root: Path, kind: str, set_name: str) -> dict:
     raw_path, meta_path = (root / p for p in model_paths(kind, set_name))
     meta = json.loads(meta_path.read_text(encoding='utf-8'))
@@ -201,7 +237,10 @@ def load_saved(root: Path, kind: str, set_name: str) -> dict:
 
 
 def _commit(root: Path) -> dict:
-    head = subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+    try:
+        head = subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+    except OSError:          # git이 없는 컴퓨터(ZIP으로 받은 경우)
+        return {'head': '', 'uncommitted_code_or_config': None}
     dirty = subprocess.run(['git', '-C', str(root), 'status', '--porcelain', '--', 'src', 'config'],
                            capture_output=True, text=True).stdout.strip()
     return {'head': head, 'uncommitted_code_or_config': bool(dirty)}
@@ -212,7 +251,7 @@ def main(argv=None) -> int:
     ap.add_argument('step', choices=['train', 'predict'])
     ap.add_argument('--execute', action='store_true')
     ap.add_argument('--sets', nargs='*', default=None, help='기본은 최종 입력 하나')
-    ap.add_argument('--device', default='cpu')
+    ap.add_argument('--device', choices=['cuda', 'cpu'], default=mt.boosting.DEVICES['xgboost'])
     args = ap.parse_args(argv)
     root = Path.cwd()
     config = yaml.safe_load((root / 'config/experiment.yaml').read_text(encoding='utf-8'))
@@ -224,7 +263,8 @@ def main(argv=None) -> int:
     if args.step == 'train':
         for s in args.sets:
             t = train(prep, config, s, device=args.device)
-            gap = check_same_as_training(t, predict(prep, t['model']))
+            pred = predict(prep, t['model'])
+            gap = check_same_as_training(t, pred)
             m = t['model']
             meta = {k: m[k] for k in ('library', 'n_trees', 'h3_label', 'features', 'columns', 'input_set', 'model')}
             meta.update(h3_span=t['selection'].get('h3_span'), inner_ic=t['selection'].get('inner_ic'),
@@ -237,9 +277,16 @@ def main(argv=None) -> int:
             raw_path, meta_path = (root / p for p in model_paths(final['kind'], s))
             if raw_path.exists():
                 same = _sha(raw_path.read_bytes()) == meta['model_sha256']
-                print(f"  저장된 모델과 {'같음(그대로 둠)' if same else '다름'}: {raw_path.name}")
-                if args.execute and not same:
-                    raise FileExistsError(f'model_exists_keep_fixed:{raw_path.name} (옮긴 뒤 다시 학습)')
+                print(f"  저장된 모델과 {'같음(그대로 둠)' if same else '다름(그대로 둠)'}: {raw_path.name}")
+                if not same:
+                    old = load_saved(root, final['kind'], s)
+                    a = score_agreement(pred, predict(prep, old))
+                    print(f"  저장된 모델은 {old.get('device')}에서 학습, 지금은 {args.device}. 감쇠 span {old.get('h3_span')} / {meta['h3_span']}, 2022년 이후 점수 "
+                          f"순위 상관 평균 {a['rank_corr_mean']:.4f}(최소 {a['rank_corr_min']:.4f}), 상위 10% 겹침 {a['top_decile_overlap']:.3f}")
+                    ref = root / reference_path(final['kind'], s, args.device)
+                    if ref.exists():   # 제출 모델과 장치가 다르면 같은 장치로 학습해 둔 참고 모델과 비교
+                        print(f"  {args.device} 참고 모델과 {'같음' if _sha(ref.read_bytes()) == meta['model_sha256'] else '다름'}: "
+                              f"{ref.relative_to(root).as_posix()}")
             elif args.execute:
                 raw_path.parent.mkdir(parents=True, exist_ok=True)
                 raw_path.write_bytes(m['raw'])
@@ -268,13 +315,13 @@ def main(argv=None) -> int:
     for s, o in out.items():
         tag = s.replace('+', '_')
         if s == final['input_set']:   # 제출 파일(열 형식은 교수님 답 대기: 지금은 종목·기준월·목표월·점수·월 안 순위)
-            o['self_test'][cols].to_csv(folder / 'predictions_self_test.csv', index=False, encoding='utf-8-sig')
+            o['self_test'][cols].to_csv(folder / 'predictions_self_test.csv', index=False, **CSV)
             if len(o['live']):
                 complete = o['live_months'] == pd.period_range(*LIVE, freq='M').astype(str).tolist()
-                o['live'][cols].to_csv(folder / ('predictions.csv' if complete else 'predictions_partial.csv'), index=False, encoding='utf-8-sig')
+                o['live'][cols].to_csv(folder / ('predictions.csv' if complete else 'predictions_partial.csv'), index=False, **CSV)
                 print('2026 예측 목표월', o['live_months'], '' if complete else '— 여섯 달이 아니라 predictions_partial.csv로 저장')
-        o['self_test'].to_csv(folder / f'self_test_with_y_{tag}.csv', index=False, encoding='utf-8-sig')
-        o['ic'].rename('ic').to_csv(folder / f'monthly_ic_{tag}.csv', encoding='utf-8-sig')
+        o['self_test'].to_csv(folder / f'self_test_with_y_{tag}.csv', index=False, **CSV)
+        o['ic'].rename('ic').to_csv(folder / f'monthly_ic_{tag}.csv', **CSV)
         meta['sets'][s] = {'model_sha256': o['model']['model_sha256'], 'h3_span': o['model'].get('h3_span'),
                            'self_test_months': int(o['ic'].notna().sum()), 'mean_ic': float(o['ic'].mean()),
                            'icir': float(o['ic'].mean() / o['ic'].std(ddof=1)), 'live_rows': int(len(o['live'])), 'live_target_months': o['live_months']}

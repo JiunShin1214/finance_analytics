@@ -68,6 +68,22 @@ class RobustnessTests(unittest.TestCase):
             self.assertTrue(set(v) <= set(cols))
         self.assertEqual(len(cols) - len(fr.DROPS['no_dividend_accounting_epu']), 18)
 
+    def test_command_arguments(self):
+        """2026-12-02: 다시 학습(drop·seeds)은 <검증 폴더> <출력 폴더>. 예전 형식(중간에 테스트 예측 폴더)도 받되 쓰지 않는다."""
+        import sys
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(fr, 'retrain') as retrain, mock.patch.object(fr, 'light') as light:
+            out = str(Path(d) / 'out')
+            for argv in (['x', 'drop', 'val', out], ['x', 'drop', 'val', 'pred', out]):
+                with mock.patch.object(sys, 'argv', argv):
+                    fr.main()
+                retrain.assert_called_with('drop', Path('val'), Path(out))
+            with mock.patch.object(sys, 'argv', ['x', 'light', 'val', 'pred', out]):
+                fr.main()
+            light.assert_called_once_with(Path('val'), Path('pred'), Path(out))
+
 
 if __name__ == '__main__':
     unittest.main()

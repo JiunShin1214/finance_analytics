@@ -1,5 +1,6 @@
 """v2 부스팅 모듈·실행부 계약 — 합성 자료만 사용(실제 data/ 파일을 읽지 않음)."""
 import sys
+import json
 import unittest
 from pathlib import Path
 
@@ -40,6 +41,21 @@ def fit(kind, loss='mse', target=None, delta=None, depth=2, lr=0.01, seed=0):
 
 
 class BoostingModuleTests(unittest.TestCase):
+    def test_asked_device_is_really_used(self):
+        """XGBoost는 GPU를 못 쓰면 경고만 내고 CPU로 학습한다. 요청한 장치가 아니면 멈춰야 한다(CPU 설정으로 흉내)."""
+        self.assertEqual(json.loads(fit('xgb_rankreg')[0]['booster'].save_config())['learner']['generic_param']['device'], 'cpu')
+        original = boosting.xgb_params
+        boosting.xgb_params = lambda *a, **kw: {**original(*a, **kw), 'device': 'cpu'}
+        try:
+            months, X, y = toy()
+            scorer = mt.InnerScorer(months, y)
+            with self.assertRaisesRegex(RuntimeError, 'xgboost_device:cuda'):
+                boosting.fit_boosting('xgb_rankreg', X, y, months, target='percentile', loss='mse', depth=2, learning_rate=0.01, inner_X=X,
+                                      inner_months=months, inner_score=lambda p: scorer.score(p)[0], train_score=lambda p: scorer.score(p)[0],
+                                      n_threads=1, device='cuda')
+        finally:
+            boosting.xgb_params = original
+
     def test_setting_counts(self):
         counts = {k: len(boosting.settings(k)) for k in boosting.KINDS}
         self.assertEqual(counts, {'xgb_reg': 12, 'lgb_reg': 12,

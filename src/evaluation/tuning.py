@@ -16,12 +16,12 @@
   check        고른 설정(seeds.json·windows.json)과 config FINAL_MODEL(고정한 최종 모델)이 같은지 확인한다. 다르면 옮겨 적을 값을 보여 주고 멈춘다.
 
 실행(오래 걸린다, 예상 시간은 config 주석): 끊기면 같은 명령으로 이어진다.
-  python -m src.evaluation.tuning inputs --run v7            (계획과 예상 시간만 보여 줌)
-  python -m src.evaluation.tuning inputs --run v7 --execute
-  python -m src.evaluation.tuning all --run v7 --execute     (models부터 windows까지 차례로)
-  python -m src.evaluation.tuning check --run v7             (최종 설정 확인, 바로 끝난다)
-  python -m src.evaluation.tuning report --run v7            (끝난 단계의 표)
-장치: XGBoost는 --device cpu(기본) 또는 cuda, LightGBM은 항상 CPU. XGBoost는 장치에 따라 예측이 조금 달라 한 단계 안에서는 같은 장치로만
+  python -m src.evaluation.tuning inputs --run final            (계획과 예상 시간만 보여 줌)
+  python -m src.evaluation.tuning inputs --run final --execute
+  python -m src.evaluation.tuning all --run final --execute     (models부터 windows까지 차례로)
+  python -m src.evaluation.tuning check --run final             (최종 설정 확인, 바로 끝난다)
+  python -m src.evaluation.tuning report --run final            (끝난 단계의 표)
+장치: XGBoost는 --device cuda(기본) 또는 cpu, LightGBM은 항상 CPU. XGBoost는 장치에 따라 예측이 조금 달라 한 단계 안에서는 같은 장치로만
 비교한다. options부터 장치를 바꾸면 시작 설정을 그 장치로 다시 재고, 그 뒤 단계는 options와 같은 장치여야 한다.
 출력: outputs/tuning/<run>/ — units/*.json(단위별 월별 IC), <단계>.json(표·고른 값), report.md
 """
@@ -375,7 +375,7 @@ def step_models(run: Runner) -> dict:
         holm = va.holm({k: v['p'] for k, v in diff.items()})
         tests[input_set] = {k: {'against': best, 'diff': v['mean'], 't': v['t'], 'p': v['p'], 'holm_p': float(holm[k])} for k, v in diff.items()}
         table += [{'input_set': input_set, 'model': k, 'trees': None if k in LINEAR else n, **light(v)} for k, v in res.items()]
-    return write(run.folder, 'models', {'start': {'depth': s['depth'], 'learning_rate': lr, 'trees': n}, 'table': table, 'tests': tests})
+    return write(run.folder, 'models', {'device': run.device, 'start': {'depth': s['depth'], 'learning_rate': lr, 'trees': n}, 'table': table, 'tests': tests})
 
 
 def step_inputs(run: Runner) -> dict:
@@ -470,10 +470,19 @@ def final_setting(run: Runner) -> dict:
     return s['chosen']
 
 
-def fit_final(run: Runner, name: str, *, input_set: str, overrides: dict, window='expanding', setting: dict | None = None) -> dict:
-    """최종 설정(학습률·트리 수)으로 한 번. 고정 트리면 그 트리까지만, 해마다 선택이면 그 학습률의 최대까지 학습한다."""
+def other_device(run: Runner) -> str:
+    """고른 설정의 장치와 다른 장치로 실행하면 결과 이름 뒤에 붙일 것('__cuda'). 같으면 빈 글자."""
+    f = final_setting(run)
+    d = device_of(f['kind'], run.device)
+    return '' if d == f['device'] else f'__{d}'
+
+
+def fit_final(run: Runner, name: str, *, input_set: str, overrides: dict, window='expanding', setting: dict | None = None,
+              any_device: bool = False) -> dict:
+    """최종 설정(학습률·트리 수)으로 한 번. 고정 트리면 그 트리까지만, 해마다 선택이면 그 학습률의 최대까지 학습한다.
+    any_device: 고른 설정을 다른 장치로 다시 재는 단계(기여·학습 창)에서만 True."""
     f = setting or final_setting(run)
-    if device_of(f['kind'], run.device) != f['device']:
+    if not any_device and device_of(f['kind'], run.device) != f['device']:
         raise ValueError(f"same_device_required:{f['device']} — options와 같은 장치로 실행할 것(--device {f['device']})")
     lr, label = float(f['learning_rate']), f['trees']
     trees = grid_of(run.config)[lr]
@@ -525,7 +534,7 @@ def step_seeds(run: Runner) -> dict:
 def step_contribution(run: Runner) -> dict:
     s, f = spec_of(run.config), final_setting(run)
     names = list(dict.fromkeys([*s['input_candidates'], *s['input_comparison_only'], f['input_set']]))
-    ics = {n: fit_final(run, f'contribution__{n}', input_set=n, overrides=f['overrides']) for n in names}
+    ics = {n: fit_final(run, f'contribution__{n}', input_set=n, overrides=f['overrides'], any_device=True) for n in names}
     series = {n: pd.Series(v['monthly_ic']) for n, v in ics.items()}
     pairs = {'H1': ('base+h1', 'base'), 'H3': ('base+h3', 'base'), 'H4': ('base+h1+h3+h4', 'base+h1+h3'),
              'H2': ('base+h1+h3+h2+h4', 'base+h1+h3+h4')}
@@ -539,8 +548,8 @@ def step_contribution(run: Runner) -> dict:
     candidates = {n: ics[n]['mean_ic'] for n in s['input_candidates']}
     top = max(candidates, key=candidates.get)
     note = None if top == f['input_set'] else f'최종 설정에서는 {top}의 검증 IC가 더 높다. 정한 대로 입력은 {f["input_set"]}을 유지한다.'
-    return write(run.folder, 'contribution', {
-        'setting': f, 'table': [{'input_set': n, 'columns': len(input_sets()[n]), 'candidate': n in s['input_candidates'], **light(v)}
+    return write(run.folder, 'contribution' + other_device(run), {
+        'setting': f, 'device': device_of(f['kind'], run.device), 'table': [{'input_set': n, 'columns': len(input_sets()[n]), 'candidate': n in s['input_candidates'], **light(v)}
                                 for n, v in ics.items()],
         'tests': tests, 'highest_candidate': top, 'note': note})
 
@@ -548,9 +557,9 @@ def step_contribution(run: Runner) -> dict:
 def step_windows(run: Runner) -> dict:
     s, f = run.config['TRAIN_WINDOWS'], final_setting(run)
     inner = int(s['fixed_inner_year'])
-    ics = {'expanding': fit_final(run, f"contribution__{f['input_set']}", input_set=f['input_set'], overrides=f['overrides'])}
+    ics = {'expanding': fit_final(run, f"contribution__{f['input_set']}", input_set=f['input_set'], overrides=f['overrides'], any_device=True)}
     for w in [*map(int, s['rolling_years']), f'fixed_{inner}']:
-        ics[w] = fit_final(run, f'windows__{w}', input_set=f['input_set'], overrides=f['overrides'], window=w)
+        ics[w] = fit_final(run, f'windows__{w}', input_set=f['input_set'], overrides=f['overrides'], window=w, any_device=True)
     series = {w: pd.Series(v['monthly_ic']) for w, v in ics.items()}
     base, table = series['expanding'], []
     for w, v in ics.items():
@@ -562,7 +571,7 @@ def step_windows(run: Runner) -> dict:
         table.append(row)
     full = {r['window']: r['mean_ic'] for r in table if r['months'] == len(base)}
     years = {str(w): x.groupby(x.index.str[:4]).mean().to_dict() for w, x in series.items()}
-    return write(run.folder, 'windows', {'setting': f, 'table': table, 'by_year': years, 'highest': max(full, key=full.get)})
+    return write(run.folder, 'windows' + other_device(run), {'setting': f, 'device': device_of(f['kind'], run.device), 'table': table, 'by_year': years, 'highest': max(full, key=full.get)})
 
 
 RUN = {'models': step_models, 'inputs': step_inputs, 'grid': step_grid, 'options': step_options, 'seeds': step_seeds, 'contribution': step_contribution,
@@ -680,7 +689,7 @@ def main(argv=None) -> int:
     ap.add_argument('step', choices=[*STEPS, 'all', 'report', 'check'])
     ap.add_argument('--run', required=True, help='결과 폴더 이름(outputs/tuning/<run>). 같은 이름이면 이어서 돈다')
     ap.add_argument('--config', default='config/experiment.yaml')
-    ap.add_argument('--device', choices=['cpu', 'cuda'], default='cpu', help='XGBoost 장치(LightGBM은 항상 CPU)')
+    ap.add_argument('--device', choices=['cpu', 'cuda'], default=boosting.DEVICES['xgboost'], help='XGBoost 장치(LightGBM은 항상 CPU)')
     ap.add_argument('--execute', action='store_true', help='없으면 계획만 보여 준다')
     a = ap.parse_args(argv)
     if not a.run.replace('_', '').replace('-', '').isalnum():

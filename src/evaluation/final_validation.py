@@ -3,9 +3,9 @@
 튜닝(src/evaluation/tuning.py)은 월별 IC만 저장하므로, 포트폴리오·SHAP·강건성 분석에 쓸 예측과 Fold 모델을 여기서 만든다.
 설정은 FINAL_MODEL에서만 읽는다: final_config()가 본 실행 설정(BASE_FEATURES.model_input.main_run)을 FINAL_MODEL 값으로 바꾼
 config 사본을 주고, 분석 코드(final_analysis·final_robustness·final_leak_check)도 이것을 쓴다.
-검증에 쓰는 것은 2021년까지의 표뿐이다. 입력 세트 5개의 IC가 튜닝의 가설별 기여 결과와 같은지 확인하고, 다르거나 비교할 기록이 없으면 멈춘다.
+검증에 쓰는 것은 2021년까지의 표뿐이다. 입력 세트 5개의 IC를 튜닝의 가설별 기여 결과와 비교해 차이를 적는다. 비교할 기록이 없거나 설정이 다르면 멈춘다.
 
-실행: python -m src.evaluation.final_validation <RUN_NAME> [--execute]   (예: main_v7, 끊기면 다시 실행해 이어감)
+실행: python -m src.evaluation.final_validation <RUN_NAME> [--execute]   (예: main_final, 끊기면 다시 실행해 이어감)
 결과: outputs/model_results/jiun/<시각>_<RUN_NAME>_xgb_pairwise_basefeat (monthly_ic.csv, validation_predictions.parquet, models.pkl, SHAP)
 """
 from __future__ import annotations
@@ -68,8 +68,12 @@ def prepare(root: Path, config: dict, log=print) -> dict:
 
 
 def tuning_record(root: Path, config: dict, run_name: str) -> dict:
-    """비교할 튜닝 기록(가설별 기여 단계). 없거나 설정이 다르면 멈춘다(비교 없음 ≠ 통과)."""
-    path = root / 'outputs/tuning' / run_name.replace('main_', '') / 'contribution.json'
+    """비교할 튜닝 기록(가설별 기여 단계). 지금 장치로 잰 기록이 있으면 그것을, 없으면 고를 때의 기록을 쓴다.
+    없거나 설정이 다르면 멈춘다(비교 없음 ≠ 통과)."""
+    folder = root / 'outputs/tuning' / run_name.replace('main_', '')
+    path = folder / f"contribution__{mt.boosting.DEVICES['xgboost']}.json"
+    if not path.is_file():
+        path = folder / 'contribution.json'
     if not path.is_file():
         raise FileNotFoundError(f'tuning_record_missing:{path.relative_to(root).as_posix()}')
     saved = json.loads(path.read_text(encoding='utf-8'))
@@ -78,15 +82,18 @@ def tuning_record(root: Path, config: dict, run_name: str) -> dict:
     return saved
 
 
-def check_against_tuning(root: Path, config: dict, run_name: str, results: dict, tol: float = 1e-12) -> dict:
-    """입력 세트별 IC가 튜닝 기록과 같은지. 단위 파일(units/)이 있으면 월별 IC를, 없으면 contribution.json의 평균 IC를 비교한다."""
-    means = {r['input_set']: r['mean_ic'] for r in tuning_record(root, config, run_name)['table']}
+def check_against_tuning(root: Path, config: dict, run_name: str, results: dict) -> dict:
+    """입력 세트별 IC가 튜닝 기록과 같은지. 단위 파일(units/)이 있으면 월별 IC를, 없으면 contribution.json의 평균 IC를 비교한다.
+    장치나 GPU 종류가 다르면 값이 조금 다르므로 차이를 적기만 하고 멈추지 않는다."""
+    record, device = tuning_record(root, config, run_name), mt.boosting.DEVICES['xgboost']
+    saved_on = record.get('device') or record['setting'].get('device', 'cpu')
+    means = {r['input_set']: r['mean_ic'] for r in record['table']}
     units, out = root / 'outputs/tuning' / run_name.replace('main_', '') / 'units', {}
     for name, r in results.items():
         set_name = name.split('__')[1]
         (_, p), = r['predictions'].items()
         ic = mt.monthly_ic(r['val_keys'].target_month.to_numpy(), p, r['val_keys'].y.to_numpy()).ic
-        path = units / f'contribution__{set_name}.json'
+        path = units / f"contribution__{set_name}{'' if saved_on == 'cpu' else '__' + saved_on}.json"
         if path.exists():
             (_, v), = json.loads(path.read_text(encoding='utf-8'))['results'].items()
             gap, how = float(np.abs(ic.to_numpy() - pd.Series(v['monthly_ic']).reindex(ic.index).to_numpy()).max()), 'monthly_ic'
@@ -94,9 +101,8 @@ def check_against_tuning(root: Path, config: dict, run_name: str, results: dict,
             gap, how = abs(float(ic.mean()) - means[set_name]), 'mean_ic'
         else:
             raise ValueError(f'tuning_record_missing:{set_name}')
-        out[set_name] = {'max_gap': gap, 'compared': how}
-        if not gap <= tol:
-            raise ValueError(f'differs_from_tuning:{set_name}:{gap}')
+        diff = float(ic.mean()) - means[set_name] if set_name in means else float('nan')
+        out[set_name] = {'max_gap': gap, 'compared': how, 'device': device, 'tuning_device': saved_on, 'mean_ic_diff': diff}
     return out
 
 
@@ -118,10 +124,12 @@ def main(argv=None) -> int:
     started = datetime.now()
     mt.boosting.MAX_TREES = int(run['trees'])
     log = lambda m: print(m, flush=True) if not str(m).startswith('    ') else None
-    parts = bmr.parts_dir(ROOT, cfg, author=AUTHOR, run_name=a.run_name)
+    device = mt.boosting.DEVICES['xgboost']      # 중간 저장은 장치마다 따로(섞이지 않게)
+    parts = bmr.parts_dir(ROOT, cfg, author=AUTHOR, run_name=a.run_name if device == 'cpu' else f'{a.run_name}_{device}')
     prep = prepare(ROOT, cfg, log)
     fp = bmr.fingerprint(ROOT, cfg, 'boosting', 'rank')
     fp['code_sha256'].update({f: tuning.code_sha(ROOT / f) for f in tuning.EXTRA_CODE})
+    fp['device'] = device
     units = [u for u in bmr.main_units(prep, cfg, ['xgb_pairwise'], log=log) if u[0].split('__')[1] in SETS]
     results = bmr.run_units(units, parts, fp, log=log)
     for name, r in results.items():

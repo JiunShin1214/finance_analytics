@@ -1,19 +1,19 @@
 # 전체 과정의 단계 목록(src/run_pipeline.py가 읽는다). 위에서 아래로 실행한다.
 # 분석 설정(기간·입력·후보·최종 모델)은 config/experiment.yaml에 있고 여기에는 실행 순서만 둔다.
-#   minutes   예상 시간(분, 노트북 i7-8565U·메모리 16GB·CPU에서 잰 값)
+#   minutes   예상 시간(분, 노트북 i7-8565U·메모리 16GB·CPU에서 잰 값). XGBoost 학습은 기본이 GPU(--device cuda)이고 --device cpu로 바꿀 수 있다
 #   commands  python -m 뒤에 붙는 명령(차례로)
 #   requires  있어야 하는 파일·폴더. 없으면 이유를 적고 건너뛴다
 #   uses_test 2022년 이후 자료를 쓰는가. 모델 선정(1~7)은 모두 false여야 한다
 # {run} 실행 이름, {validation} 검증 결과 폴더, {predict} 최근 예측 폴더, {out} 분석 폴더
 
-run: v7
+run: final
 validation: outputs/model_results/jiun/*_main_{run}_xgb_pairwise_basefeat
 predict: outputs/final/predict/*
 out: outputs/analysis/{run}
 
 presets:
-  predict: [final_tables, predict, summary]                  # 저장된 모델로 예측만
-  reproduce: [final_tables, train, predict, summary]         # 다시 학습해 저장된 모델과 같은지 보고 예측
+  predict: [final_tables, predict, manifest, summary]        # 저장된 모델로 예측만
+  reproduce: [final_tables, train, predict, manifest, summary]   # 다시 학습해 저장된 모델과 같은지 보고 예측
   selection: [models, inputs, tuning, contribution, select]  # 모델을 고르는 과정만
 
 steps:
@@ -102,8 +102,8 @@ steps:
 - name: robustness
   what: "14 강건성: 의심 입력(배당·회계·EPU)을 빼고 16 Fold 다시 학습"
   minutes: 60
-  commands: ["src.evaluation.final_robustness drop {validation} {predict} {out}"]
-  requires: ["{validation}", "{predict}"]
+  commands: ["src.evaluation.final_robustness drop {validation} {out}"]
+  requires: ["{validation}"]
   uses_test: false
 - name: leak_checks
   what: "15 누수 점검: 재무 시작일(8분), 학습·검증·테스트 분리(25분), 정답 섞기·한 달 늦추기(57분)"
@@ -117,8 +117,14 @@ steps:
   commands: ["src.evaluation.final_leak_check truncation {out} 2019-06 2023-06 2024-09"]
   requires: [data/final/base_features.parquet]
   uses_test: true
+- name: manifest
+  what: "17 자료 목록: data/의 파일마다 출처·수집일·관측기간·이용 가능 시점·행 수·해시·재배포·재수집 절차 → data_manifest.csv(출처는 config/data_sources.yaml)"
+  minutes: 1
+  commands: [src.data_manifest --execute]
+  requires: [config/data_sources.yaml]
+  uses_test: true
 - name: summary
-  what: "17 실행 요약: 환경, 입력·모델·예측 해시, 고른 설정, 검증·테스트 IC → outputs/final/run_summary.json"
+  what: "18 실행 요약: 환경, 입력·모델·예측 해시, 고른 설정, 검증·테스트 IC → outputs/final/run_summary.json"
   minutes: 1
   commands: []
   requires: []

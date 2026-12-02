@@ -47,8 +47,8 @@ def _approved_sources(root: Path, config: Config, periods: Sequence[str], *,
             if not isinstance(declared, str) or Path(declared) != expected:
                 raise PermissionError(f"unapproved source for {period}/{variable}")
             candidate = root / expected
-            # symlink/junction을 통한 다른 경로의 Test/불명 파일 접근도 거부한다.
-            if candidate.resolve() != candidate:
+            # symlink/junction을 통한 다른 경로의 Test/불명 파일 접근도 거부한다. data 폴더 자체를 링크로 둔 것은 허용(Colab·서버).
+            if candidate.resolve() != (root / "data" / "raw").resolve() / expected.name:
                 raise PermissionError("redirected input path is not allowed")
             if period in periods:
                 sources.append((period, variable, candidate))
@@ -104,6 +104,19 @@ def _read_wide_csv(source: Path, period: str, variable: str, span: tuple[str, st
     return table, stocks, audit
 
 
+def _align_stock_columns(wide: DataFrame, stocks: list[str], reference: list[str], name: str) -> tuple[DataFrame, list[str]]:
+    """종목 열을 처음 읽은 파일의 순서로 맞춘다(2026-12-02). 종목이 같고 순서만 다르면 열 이름대로 맞춰 읽고,
+    종목이 다르면 더해진·빠진 종목 코드를 알려 주고 멈춘다(예: 2026년 CSV에 새 종목이 있을 때)."""
+    if stocks == reference:
+        return wide, stocks
+    if len(set(stocks)) != len(stocks):
+        raise ValueError(f"{name}: duplicate stock columns after normalizing codes")
+    added, missing = sorted(set(stocks) - set(reference)), sorted(set(reference) - set(stocks))
+    if added or missing:
+        raise ValueError(f"{name}: stock_columns_differ: added {len(added)} {added[:10]}, missing {len(missing)} {missing[:10]}")
+    return wide.loc[:, list(reference)], list(reference)
+
+
 def load_panel_contract(
     path: Path, *, column_mapping: Mapping[str, str | None], config: Config,
     periods: Sequence[str] = tuple(DEVELOPMENT_MONTHS), final: bool = False,
@@ -137,8 +150,7 @@ def load_panel_contract(
             wide, stocks, audit = _read_wide_csv(source, period, variable, spans[period])
             if reference_stocks is None:
                 reference_stocks = stocks
-            if stocks != reference_stocks:
-                raise ValueError(f"{source.name}: stock columns/order mismatch")
+            wide, stocks = _align_stock_columns(wide, stocks, reference_stocks, source.name)
             months = wide.index.tolist()
             data[variable] = wide.to_numpy().reshape(-1)
             audits.append(audit)

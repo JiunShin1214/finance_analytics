@@ -225,7 +225,7 @@ def main(argv=None) -> int:
     fp = bmr.fingerprint(root, cfg, 'boosting', 'rank')
     fp['code_sha256'].update({f: tuning.code_sha(root / f) for f in [*tuning.EXTRA_CODE, *CODE_FILES]})
     quiet = lambda m: print(m, flush=True) if not str(m).startswith('    ') else None
-    results = bmr.run_units(units(prepared, info, cfg, device='cpu', folds=folds, log=lambda m: None), parts, fp, log=quiet)
+    results = bmr.run_units(units(prepared, info, cfg, folds=folds, log=lambda m: None), parts, fp, log=quiet)
     table, ics = summary(results)
     table.to_csv(a.out / 'summary.csv', index=False, encoding='utf-8-sig')
     ics.to_csv(a.out / 'monthly_ic.csv', encoding='utf-8-sig')

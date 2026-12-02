@@ -187,6 +187,25 @@ def kospi_monthly(root: Path, cfg: dict) -> pd.Series:
     return level
 
 
+def kospi_months_missing(level: pd.Series, months) -> list[str]:
+    """시장 피처(mkt_ret·mkt_ret3·mkt_vol12)에 쓰는 월말 지수가 없는 기준월. 지수 첫 달보다 앞선 달은 원래 없으므로 보지 않는다."""
+    have = level.dropna()
+    if have.empty:
+        return list(months)
+    return [m for m in months if m >= have.index.min() and m not in have.index]
+
+
+def require_kospi_months(root: Path, cfg: dict, months) -> pd.Series:
+    """기준월까지 코스피 지수가 없으면 멈춘다(2026-12-02). 멈추지 않으면 시장 피처가 빈 칸 → 0으로 채워져 조용히 예측된다."""
+    level = kospi_monthly(root, cfg)
+    missing = kospi_months_missing(level, months)
+    if missing:
+        raise ValueError(f'kospi_index_months_missing:{kospi_index_file(root, cfg).name}:{missing[:12]}'
+                         f'{" 외 " + str(len(missing) - 12) + "달" if len(missing) > 12 else ""} '
+                         '— KOSIS 코스피 지수를 기준월까지 받아 data/raw/external_data/에 넣는다(가이드 4-3)')
+    return level
+
+
 def total_return_monthly(root: Path, cfg: dict, *, include_test: bool = False) -> pd.DataFrame:
     """DataGuide 수정주가수익률(현금배당포함), 종목×월, 소수. 파일은 항목 코드로 찾는다(dataguide_files)."""
     rows = []
@@ -508,7 +527,7 @@ def build_base(root: Path, config: dict, *, statements: pd.DataFrame | None = No
         out[name] = s.replace([np.inf, -np.inf], np.nan).reindex(keys).to_numpy()
 
     # 시장 공통
-    lvl = kospi_monthly(root, cfg)
+    lvl = require_kospi_months(root, cfg, months)
     r_m = lvl / lvl.shift(1) - 1
     m = pd.DataFrame({'mkt_ret': r_m, 'mkt_ret3': lvl / lvl.shift(3) - 1, 'mkt_vol12': r_m.rolling(12, min_periods=12).std(ddof=1)}).reindex(months)
     e = panel[panel.eligible.eq(True) & panel['return'].notna()]

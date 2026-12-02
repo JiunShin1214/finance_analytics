@@ -45,6 +45,13 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(r["violations"], {"eligible": 1, "bm": 2})
         self.assertEqual(len(violations({"t": {"vs_development": r}})), 2)
 
+    def test_last_digit_differences_are_recorded_not_violations(self):
+        old = pd.DataFrame({'stock_id': ['000010', '000020'], 'base_month': ['2020-01', '2020-01'], 'x': [0.1, 2.0e12], 'z': [0.0, 1.0]})
+        new = old.assign(x=old.x * (1 + 1e-14), z=[1e-18, 1.0])
+        r = compare('h1', old, new, [])
+        self.assertEqual((r['violations'], r['rounding']), ({}, {'x': 2, 'z': 1}))
+        self.assertEqual(compare('h1', old, old.assign(x=old.x * (1 + 1e-6)), [])['violations'], {'x': 2})
+
     def test_month_left_blank_for_prediction_may_be_filled_later(self):
         old = pd.DataFrame({"stock_id": ["000010"] * 2, "month": ["2026-02", "2026-03"], "return": [0.1, np.nan], "market_cap": [1.0, np.nan]})
         new = old.assign(**{"return": [0.1, 0.2], "market_cap": [1.0, 2.0]})
@@ -56,6 +63,39 @@ class CompareTests(unittest.TestCase):
     def test_missing_rows_stop(self):
         r = compare("t", table(), table().iloc[:3], RULES)
         self.assertIn("<keys>", r["violations"])
+
+
+class PreflightTests(unittest.TestCase):
+    """2026-12-02: 기준월까지 코스피 지수·EPU가 없으면 오래 걸리는 단계 전에 어느 달이 없는지 알리고 멈춘다."""
+
+    def run_preflight(self, kospi_last: str, epu_last: str):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from src import periods
+        from src.final_build import preflight
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            folder = root / "data/raw/external_data"
+            folder.mkdir(parents=True)
+            months = pd.period_range("2000-02", kospi_last, freq="M")
+            (folder / "코스피_지수_20270101000000.csv").write_text(
+                "구분," + ",".join(m.strftime("%Y.%m") for m in months) + "\n연월말," + ",".join("1000" for _ in months) + "\n",
+                encoding="utf-8-sig")
+            config = {"BASE_FEATURES": {"base_months": ["2000-01", "2021-11"],
+                                        "inputs": {"kospi_index_csv": "data/raw/external_data/코스피_지수_*.csv"}},
+                      "H4": {"base_months": ["2000-02", "2021-11"], "epu_xlsx": "data/raw/external_data/Korea_Overall_EPU.xlsx",
+                             "epu_lag_months": 0}}
+            epu = pd.DataFrame({"base_month": pd.period_range("2000-01", epu_last, freq="M").astype(str)})
+            with mock.patch("src.features.h4.load_epu", return_value=epu):
+                preflight(root, config, periods.Period(True, "2000-06", ("x",)))     # 기준월 끝 2000-05
+
+    def test_stops_on_missing_months_and_passes_when_complete(self):
+        with self.assertRaisesRegex(ValueError, r"kospi_index_months_missing:.*\['2000-05'\]"):
+            self.run_preflight("2000-04", "2000-05")
+        with self.assertRaisesRegex(ValueError, r"epu_months_missing:\['2000-05'\]"):
+            self.run_preflight("2000-05", "2000-04")
+        self.run_preflight("2000-05", "2000-05")
 
 
 if __name__ == "__main__":

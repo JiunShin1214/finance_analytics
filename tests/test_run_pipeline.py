@@ -34,7 +34,8 @@ class SpecTests(unittest.TestCase):
         spec = rp.load()
         names = [s['name'] for s in spec['steps'] if not s['name'].startswith('team_')]
         self.assertEqual(names, ['dev_tables', 'hypothesis', 'models', 'inputs', 'tuning', 'contribution', 'select', 'missing_fill', 'validation',
-                                 'final_tables', 'train', 'predict', 'analysis', 'robustness', 'leak_checks', 'leak_truncation', 'summary'])
+                                 'final_tables', 'train', 'predict', 'analysis', 'robustness', 'leak_checks', 'leak_truncation', 'manifest',
+                                 'summary'])
         for s in spec['steps']:
             for c in s['commands']:
                 self.assertTrue((rp.ROOT / (c.split()[0].replace('.', '/') + '.py')).is_file(), c)
@@ -81,6 +82,16 @@ class RunTests(unittest.TestCase):
             self.assertEqual(r['status'], '실패')
             self.assertIn('no_such_module_x', r['reason'])
 
+    def test_device_is_passed_to_every_command(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            spec = write_spec(root, [step()])
+            write_model_config(root)
+            (root / 'show_device.py').write_text("import os; print('DEVICE', os.environ['XGB_DEVICE'])", encoding='utf-8')
+            for device in ('cuda', 'cpu'):
+                self.assertEqual(rp.run_step(root, step(commands=['show_device']), spec, 'v1', root / 'log.txt', device)['status'], '완료')
+                self.assertIn(f'DEVICE {device}', (root / 'log.txt').read_text(encoding='utf-8'))
+
     def test_newest_folder_is_filled_in(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
@@ -115,6 +126,23 @@ class RunTests(unittest.TestCase):
             self.assertEqual(rp.context(root, spec, 'v1')['predict'], 'outputs/pred/20260101')
             table.write_bytes(b'new table')
             self.assertIsNone(rp.context(root, spec, 'v1')['predict'])
+
+
+class PredictionFileTests(unittest.TestCase):
+    def test_partial_predictions_are_reported(self):
+        """2026-12-02: 2026년이 일부 달만 있으면 predictions_partial.csv가 있다고 적는다(전에는 '없음'으로만 보였음)."""
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            (folder / 'predictions_self_test.csv').write_text('a', encoding='utf-8')
+            out = rp.prediction_files(folder)
+            self.assertEqual(set(out), {'predictions_self_test.csv', 'predictions.csv'})
+            self.assertIn('2026년 자료가 있을 때만', out['predictions.csv'])
+            (folder / 'predictions_partial.csv').write_text('b', encoding='utf-8')
+            out = rp.prediction_files(folder)
+            self.assertEqual(out['predictions_partial.csv'], rp.sha(folder / 'predictions_partial.csv'))
+            self.assertIn('predictions_partial.csv로 저장', out['predictions.csv'])
+            (folder / 'predictions.csv').write_text('c', encoding='utf-8')
+            self.assertEqual(rp.prediction_files(folder)['predictions.csv'], rp.sha(folder / 'predictions.csv'))
 
 
 class TeamTests(unittest.TestCase):

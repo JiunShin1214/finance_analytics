@@ -44,6 +44,23 @@ class FinalScopeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'exactly_48'):
             fp.self_test(pred[pred.target_month.ne('2023-05')])
 
+    def test_score_agreement(self):
+        import pandas as pd
+        from src import final_predict as fp
+        a = pd.DataFrame([{'stock_id': f'{i:06d}', 'target_month': m, 'score': float(i)} for m in ('2022-01', '2022-02') for i in range(20)])
+        same = fp.score_agreement(a, a.assign(score=a.score * 2 + 1))      # 값이 달라도 순위가 같으면 1
+        self.assertAlmostEqual(same['rank_corr_min'], 1.0)
+        self.assertEqual(same['top_decile_overlap'], 1.0)
+        rev = fp.score_agreement(a, a.assign(score=-a.score))
+        self.assertAlmostEqual(rev['rank_corr_mean'], -1.0)
+        self.assertEqual(rev['top_decile_overlap'], 0.0)
+
+    def test_reference_model_path_by_device(self):
+        from pathlib import Path
+        from src import final_predict as fp
+        self.assertEqual(fp.reference_path('xgb_pairwise', 'base+h1+h3+h4', 'cpu'), Path('models/final_cpu/xgb_pairwise__base_h1_h3_h4.ubj'))
+        self.assertEqual(fp.reference_path('xgb_pairwise', 'base', 'cuda').parent, Path('models/final_cuda'))
+
     def test_prediction_contract(self):
         import numpy as np
         import pandas as pd
@@ -85,6 +102,27 @@ class FinalScopeTests(unittest.TestCase):
         self.assertEqual(out['PATHS']['h4'], 'data/final/h4_epu_current.parquet')
         self.assertEqual(out['PATHS']['h2'], 'data/processed/h2.parquet')     # 최종 세트에 없는 H2는 그대로
         self.assertEqual(cfg['PATHS']['panel'], 'data/interim/panel.parquet')  # 원래 설정은 안 바뀜
+
+    def test_final_log_names_final_training_not_validation(self):
+        """2026-12-02: 최종 학습의 진행 기록에 '검증 2022'가 찍히지 않고, 고정 트리면 '선택'이 참고값으로 적힌다."""
+        from src import final_predict as fp
+        from src.evaluation import model_test as mt
+        lines = []
+        log = fp.final_log(lines.append, (2001, 2020), fixed_trees=True)
+        f = fp.fold((2001, 2020))
+        log(f"Fold {f['fold']:>2} (검증 {f['valid_year']}) 완료: 25.4초")
+        log(f"  [Fold {f['fold']:>2}] xgb_pairwise base+h1+h3+h4 선택: span36 트리 209, 내부 IC 0.1841")
+        self.assertEqual(lines[0], '최종 학습(학습 2001~2020년, 내부 검증 2021년, 예측 2022년부터) 완료: 25.4초')
+        self.assertEqual(lines[1], '  [최종 학습] xgb_pairwise base+h1+h3+h4 참고(트리 수를 해마다 고르면): span36 트리 209, 내부 IC 0.1841')
+        self.assertNotIn('검증 2022', ' '.join(lines))
+        kept = []
+        fp.final_log(kept.append, (2001, 2020), fixed_trees=False)('[Fold  1] x 선택: span36')
+        self.assertEqual(kept, ['[최종 학습] x 선택: span36'])                # 해마다 고르면 실제 선택이라 그대로
+        self.assertNotIn('log_name', f)                                         # 계산에 쓰는 Fold 정보는 그대로
+        import inspect
+        src = inspect.getsource(mt)                                             # 바꿀 문구의 원래 모양이 그대로인지
+        for text in ("Fold {r['fold']['fold']:>2} (검증 {r['fold']['valid_year']}) 완료", "[Fold {fold['fold']:>2}]", ' 선택: '):
+            self.assertIn(text, src)
 
 
 if __name__ == '__main__':

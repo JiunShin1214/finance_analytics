@@ -6,7 +6,8 @@
 1) 모든 표를 data/final/_staging/에 먼저 만든다.
 2) 과거 값 자동 확인: 새 표의 겹치는 기간을 (a) 학습용 표(PATHS), (b) 이전 최종 표(data/final/, 있으면)와 비교한다.
    값 열이 다르면 멈춘다(어느 표·열·몇 행·예시). 허용은 config DATA_PERIOD.known_history_changes에 적힌 것만(학습용 표 비교에만 적용).
-   설명 열(이유·근거·출처·공시 번호 등)은 달라도 되며 건수와 예시를 기록한다.
+   설명 열(이유·근거·출처·공시 번호 등)은 달라도 되며 건수와 예시를 기록한다. 소수점 끝자리 차이(상대 1e-9 안)는 다른 컴퓨터·운영체제에서
+   계산하거나 엑셀을 다시 저장할 때 생기므로 같은 값으로 보고 건수만 기록한다.
 3) --execute이고 모두 통과하면: 이전 data/final/*.parquet을 data/interim/_backups/final_<시각>/에 복사한 뒤 새 표로 바꾸고
    outputs/final/run.json에 기록한다. --execute가 없으면 _staging에 만든 표와 비교 결과만 남긴다.
 예측(⑩)은 모델 고정 뒤에 붙인다.
@@ -39,6 +40,7 @@ BACKUPS = Path("data/interim/_backups")
 # 설명 열(달라도 통과, 건수만 기록): 출처·이유·판정 근거만(7-4 ⑦ 결정, 2026-11-28 좁힘).
 # 상장일·폐지일은 적격 판정 근거 — 새 KRX 목록이 들어오면 과거 행에도 채워진다(적격 여부 자체는 값으로 비교).
 # 공시 번호·결산월·사용 시작월·만료일·재무제표 등급 등은 값으로 본다(다르면 멈춤, 허용은 known_history_changes만).
+ROUNDING = 1e-9      # 소수점 끝자리 차이로 보는 상대 크기. 잰 값: 같은 파일을 Linux에서 계산 3e-16, EPU 엑셀을 다시 저장 1e-14
 DESCRIPTION = re.compile(r"reason|basis|^source$|^listing_date$|^delisting_date$")
 
 
@@ -52,11 +54,12 @@ def month_col(table: pd.DataFrame) -> str:
     return "base_month" if "base_month" in table else "month"
 
 
-def differs(a: pd.Series, b: pd.Series) -> np.ndarray:
-    """정확히 비교(같은 결측은 같음). 숫자는 값, 그 밖은 문자열 표현."""
+def differs(a: pd.Series, b: pd.Series, rounding: float = ROUNDING) -> np.ndarray:
+    """다른 행(같은 결측은 같음). 숫자는 값(끝자리 차이 rounding까지는 같은 것으로, 0이면 정확히), 그 밖은 문자열 표현."""
     na, nb = a.isna().to_numpy(), b.isna().to_numpy()
     if pd.api.types.is_numeric_dtype(a) and pd.api.types.is_numeric_dtype(b) and not pd.api.types.is_bool_dtype(a):
-        same = (a.to_numpy(float) == b.to_numpy(float))
+        x, y = a.to_numpy(float), b.to_numpy(float)
+        same = (x == y) | np.isclose(x, y, rtol=rounding, atol=rounding / 1000)
     else:
         same = (a.astype(object).astype(str).to_numpy() == b.astype(object).astype(str).to_numpy())
     return ~((na & nb) | (~na & ~nb & same))
@@ -96,11 +99,14 @@ def compare(name: str, old: pd.DataFrame, new: pd.DataFrame, rules: list[dict], 
     new = new.sort_values(k).reset_index(drop=True)
     if len(old) != len(new) or not (old[k].astype(str).to_numpy() == new[k].astype(str).to_numpy()).all():
         return {"keys_differ": [len(old), len(new)], "violations": {"<keys>": abs(len(old) - len(new)) or 1}}
-    out = {"rows": len(old), "violations": {}, "allowed": {}, "description_changes": {}, "examples": {}}
+    out = {"rows": len(old), "violations": {}, "allowed": {}, "description_changes": {}, "rounding": {}, "examples": {}}
     for col in old.columns:
         if col in k:
             continue
         d = differs(old[col], new[col])
+        tiny = differs(old[col], new[col], 0.0) & ~d
+        if tiny.any():
+            out["rounding"][col] = int(tiny.sum())
         if not d.any():
             continue
         if DESCRIPTION.search(col):
@@ -122,6 +128,20 @@ def staged_config(config: dict) -> dict:
     c = copy.deepcopy(config)
     c["DATA_PERIOD"]["final_dir"] = STAGING
     return c
+
+
+def preflight(root: Path, config: dict, period: periods.Period) -> None:
+    """오래 걸리는 단계 전에 기준월까지 있어야 하는 코스피 지수·EPU를 본다(2026-12-02). 없으면 어느 달이 없는지 알리고 바로 멈춘다.
+    (두 검사는 기본 피처·H4 단계에도 있다. 여기서는 20분 뒤가 아니라 처음에 멈추게 할 뿐이다.)"""
+    from src.features.base import require_kospi_months
+    from src.features.h4 import load_epu
+    base_first = config["BASE_FEATURES"]["base_months"][0]
+    require_kospi_months(root, config["BASE_FEATURES"], pd.period_range(base_first, period.last_base_month, freq="M").astype(str).tolist())
+    h4 = config["H4"]
+    want = set(pd.period_range(h4["base_months"][0], period.last_base_month, freq="M").astype(str))
+    missing = sorted(want - set(load_epu(root, h4).base_month))
+    if missing:
+        raise ValueError(f"epu_months_missing:{missing[:12]} — EPU를 기준월까지 받아 {h4['epu_xlsx']}에 넣는다(가이드 4절)")
 
 
 def build_all(root: Path, config: dict, log=print) -> dict:
@@ -249,6 +269,7 @@ def main(argv=None) -> int:
     record = {"started": started.isoformat(timespec="seconds"), "command": " ".join(sys.argv), "execute": a.execute,
               "data_end": period.end, "last_base_month": period.last_base_month}
     if not a.compare_only:
+        preflight(root, config, period)
         record["steps"] = build_all(root, config)
     record["history"] = check_history(root, config)
     bad = violations(record["history"])
@@ -260,7 +281,7 @@ def main(argv=None) -> int:
         record["backup"] = (BACKUPS / f"final_{stamp}").as_posix() if record["replaced"] else None
     (root / RUN).parent.mkdir(parents=True, exist_ok=True)
     (root / RUN).write_text(json.dumps(record, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
-    summary = {t: {s: {k: v for k, v in r.items() if k in ("violations", "allowed", "description_changes")}
+    summary = {t: {s: {k: v for k, v in r.items() if k in ("violations", "allowed", "description_changes", "rounding")}
                    for s, r in res.items()} for t, res in record["history"].items()}
     print(json.dumps({"status": record["status"], "data_end": period.end, "history": summary}, ensure_ascii=False, indent=1))
     return 1 if bad else 0

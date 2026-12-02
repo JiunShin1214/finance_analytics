@@ -43,7 +43,8 @@ ALLOW_MISSING_INPUT = False
 MIN_DATA_IN_LEAF = 1
 MAX_BIN = 256
 H3_SPANS = (12, 36, 60)      # 부스팅의 H3 λ 후보(span 개월), 2026-11-14 결정: 원전 기간 1·3·5년만
-DEVICES = {'xgboost': 'cuda', 'lightgbm': 'cpu'}   # 2026-11-14 결정: 고를 때 장치 = 최종 모델 장치
+# XGBoost 장치: cuda(기본) 또는 cpu. 파이프라인의 --device가 환경변수 XGB_DEVICE로 넘긴다. LightGBM은 항상 CPU(2026-11-14 결정).
+DEVICES = {'xgboost': os.environ.get('XGB_DEVICE', 'cuda'), 'lightgbm': 'cpu'}
 RANK_PAIRS = 1000            # 한 달 종목 수 이상이면 전체 쌍(XGB pairwise topk의 k). 넘으면 오류
 N_GRADES = 10                # 10분위 0~9
 # 부스팅 회귀는 원값 목표·Huber①을 뺀다(2026-11-14 결정, 계산량. 근거는 선형 검증 결과 — config 주석)
@@ -206,6 +207,9 @@ def fit_boosting(kind: str, X, y, months, *, target: str, loss: str, depth: int,
 
         booster = xgb.train(params, dtrain, MAX_TREES, evals=[(dinner, 'inner')], custom_metric=metric, verbose_eval=False)
         used = json.loads(booster.save_config())
+        got = used['learner']['generic_param']['device']
+        if not got.startswith(device):      # XGBoost는 GPU를 못 쓰면 경고만 내고 CPU로 학습한다 → 멈춘다
+            raise RuntimeError(f'xgboost_device:{device}를 요청했는데 {got}로 학습됨 — GPU가 없으면 --device cpu')
         t_train = time.perf_counter() - t0
         chunk = lambda a, b: booster.predict(dtrain, iteration_range=(a, b), output_margin=True).astype(float)
         # 묶음마다 기본값(base_score)이 한 번씩 더해지므로 두 묶음 합과 한 번 예측의 차이로 기본값을 구해 뺀다.
