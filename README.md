@@ -393,9 +393,11 @@ python -m src.pipeline --stage h1-mean-tests --execute
 
 ### 파이프라인에 팀원 실험 넣기
 
-1. 코드를 `src/team/<이름>/`에 두고 `python -m src.<모듈> ...` 한 줄로 실행되게 한다. 2022년 이후 자료는 읽지 않고, 모델·설정은 검증(2006~2021) IC로만 고른다.
-2. 결과를 `outputs/model_results/<이름>/monthly_ic.csv`에 저장한다. 열은 `target_month, model, input_set, ic`, 모델마다 2006-01~2021-12의 192개월이다.
-3. `config/pipeline.yaml`의 `team`에서 자기 칸의 `commands`(명령)와 `requires`(꼭 있어야 하는 파일)를 채운다. 비어 있거나 입력이 없으면 이유를 적고 건너뛴다.
+칸은 `config/pipeline.yaml`의 `team` 아래 6개다: `h2`, `h4`, `mlp`, `catboost`, `ebm`, `rank_average`. 다른 실험이면 같은 모양으로 한 줄을 더한다.
+
+1. 코드를 `src/team/<이름>/`에 두고 `python -m src.team.<이름>.<모듈> ...` 한 줄로 실행되게 한다. 2022년 이후 자료는 읽지 않고, 모델·설정은 검증(2006~2021) IC로만 고른다.
+2. 결과를 `outputs/model_results/<칸 이름>/monthly_ic.csv`에 저장한다(예: `outputs/model_results/mlp/monthly_ic.csv`). 사람 이름 폴더가 아니라 칸 이름 폴더여야 파이프라인이 읽는다. 열은 `target_month, model, input_set, ic`, 모델마다 2006-01~2021-12의 192개월이고, 같은 달·모델·입력이 두 번 나오면 안 된다.
+3. `config/pipeline.yaml`에서는 자기 칸의 `commands`(명령)와 `requires`(꼭 있어야 하는 파일)만 채운다. 다른 줄은 공용이라 고치지 않는다. 명령은 `python -m` 뒤의 부분만 쓴다. 예: `mlp: {commands: ["src.team.<이름>.mlp --execute"], requires: [data/processed/base_features.parquet]}`. 비어 있거나 입력이 없으면 이유를 적고 건너뛴다.
 4. `python -m src.run_pipeline --steps team_mlp`로 실행할 수 있는지 보고, `--execute`를 붙여 실행한다. 결과는 `outputs/final/run_summary.json`에 들어간다.
 
 같은 입력, 같은 학습·검증 구간, 같은 채점을 쓰려면:
