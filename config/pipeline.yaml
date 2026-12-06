@@ -134,7 +134,7 @@ steps:
 team:
   h2: {commands: [], requires: []}
   h4: {commands: [], requires: []}
-  mlp: {commands: [], requires: []}
-  catboost: {commands: [], requires: []}
-  ebm: {commands: [], requires: []}
+  mlp: {commands: ["src.team.dan.results --model mlp --execute"], requires: [outputs/model_results/mlp/predictions.parquet]}
+  catboost: {commands: ["src.team.dan.results --model catboost --execute"], requires: [outputs/model_results/catboost/predictions.parquet]}
+  ebm: {commands: ["src.team.dan.results --model ebm --execute"], requires: [outputs/model_results/ebm/predictions.parquet]}
   rank_average: {commands: [], requires: []}

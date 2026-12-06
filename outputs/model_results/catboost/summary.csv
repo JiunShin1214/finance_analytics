@@ -1,0 +1,11 @@
+rows,unique_keys,null_key_rows,duplicate_key_rows,outside_period_rows,missing_keys,additional_keys,months,first_month,last_month,nonfinite_scores,key_match,saved_target_max_abs_error,saved_target_mismatch_rows,status,model,input_set,target,mean_ic,icir
+133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed,catboost:monthly_zscore,base,monthly_zscore,0.0979520287562291,0.9214225078114041
+133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed,catboost:monthly_zscore,base+h1,monthly_zscore,0.10251715088844449,1.0454909542655182
+133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed,catboost:monthly_zscore,base+h1+h3,monthly_zscore,0.10267459883745161,1.0323524419256647
+133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed,catboost:monthly_zscore,base+h1+h3+h4,monthly_zscore,0.10595404656933201,1.0812659506953892
+133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed,catboost:monthly_zscore,base+h3,monthly_zscore,0.1006750794165845,0.9338069858177406
+133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed,catboost:winsor_1_99,base,winsor_1_99,0.08990227012203401,0.833765997110488
+133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed,catboost:winsor_1_99,base+h1,winsor_1_99,0.09781175084496718,0.9262296151713202
+133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed,catboost:winsor_1_99,base+h1+h3,winsor_1_99,0.0978738410520954,0.9152684116699566
+133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed,catboost:winsor_1_99,base+h1+h3+h4,winsor_1_99,0.10042340340661432,0.92424871771432
+133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed,catboost:winsor_1_99,base+h3,winsor_1_99,0.09266858379653294,0.8329278565175385
