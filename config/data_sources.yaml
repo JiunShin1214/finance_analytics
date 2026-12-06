@@ -120,12 +120,25 @@ groups:
   url: https://opendart.fss.or.kr
   collected: 2026-10-31, 2026-11-26
   used_in: 보관용(계산에 쓰지 않음)
+- match: [data/raw/bok]
+  kind: folder
+  dataset: 한국은행 통화정책방향 발표문 원본
+  source: 한국은행
+  url: https://www.bok.or.kr/portal/singl/crncyPolicyDrcMtg/listYear.do?menuNo=200755
+  collected: 최초 수집일 미기록. 파일 갱신 기록 2026-11-11, 2026-11-14
+  available_from: 발표일 기준
+  recollect: src.h2.preprocessing.run_bok_pipeline
+  used_in: H2 정책점수 생성 원천 자료
 - match: [data/raw/h2]
   kind: folder
   dataset: H2 원자료(팀원)
-  source: 【팀원 작성】
-  collected: 【팀원 작성】
-  used_in: H2 표를 만든 원본. H2는 비교로만 쓰고 최종 모델에는 넣지 않음
+  source: 한국은행 통화정책방향 및 정책금리, OpenDART, DataGuide
+  url: https://www.bok.or.kr/portal/singl/crncyPolicyDrcMtg/listYear.do?menuNo=200755
+  collected: 최초 수집일 미기록
+  available_from: 정책 발표일, 금리 변경일, 부채 공시일 우선 및 결산 후 6개월 지연 보완
+  recollect: src/h2/README_H2.md 및 기존 원천 자료 참조
+  redistribution: 원천별 이용 조건 확인 필요
+  used_in: 가설 검정 및 H2 추가 예측력 비교. 최종 모형에서는 제외
 - match: [data/interim/dart_filings.parquet]
   kind: parquet
   dataset: 공시 목록 표(최초 접수일)

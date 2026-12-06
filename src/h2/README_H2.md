@@ -170,3 +170,60 @@ python -m src.h2.evaluation.reproduce_specialist --execute --out outputs/model_r
 - 공통 입력 및 동결 참조 결과의 전달/복원 방법과 환경 버전 기록. 코드를 공유한다고 필요한 데이터까지 자동 공유되는 것은 아니다.
 
 현 상태는 개발기간 H2 전문 모델 및 결합 모듈의 재현 성공이다. 최종 `prediction.csv` 제출을 승인하거나 미래 성능을 보장하는 결과는 아니다.
+
+## 8. 전체 변수 조합 탐색(V2)
+
+8개 H2 후보 변수의 비어 있지 않은 전체 부분집합 255개를 대상으로 금리 인상기 전문 모형의 추가 예측력을 비교하였다.
+
+| 항목 | 설정 |
+|---|---|
+| 모형 | XGBoost Pairwise |
+| 검증 기간 | 2006~2021년, 192개월 |
+| 활성화 목표월 | 10개월 |
+| 변수 조합 | 255개 |
+| 학습 횟수 | 1,530회(255개 × 6개 활성 Fold) |
+| 결합 비율 | 기존 모형 95%, H2 전문 모형 5% |
+| 실행 환경 | Python 3.12.10, CPU, threads 4, seed 0 |
+| 실험 당시 커밋 | f87512e6c0412e0555cc879869496c9ddb49b89d |
+| 최종 테스트 사용 | 없음 |
+
+기존 CPU 비교 모형의 평균 RankIC는 0.119460이었다. 최고 성능은 0.119557로, 개선량은 약 +0.000097이었다. 부채 변화(debt_change)를 포함한 128개 조합 모두에서 평균 IC가 개선되었으나, 다중검정 이후 유의한 조합은 없었다.
+
+이 실험은 동일 개발기간에서 수행한 탐색적 분석이며 최종 모형의 독립적인 성능 평가가 아니다. 기존 CPU 비교 모형은 팀 최종 GPU 제출 모형과 설정이 다르므로 절대 IC를 직접 비교하지 않는다.
+
+### 실행 방법
+
+실험 당시의 코드, 입력 데이터, 동결 비교 결과 및 설정을 복원한 별도 작업 환경에서 실행한다.
+
+```powershell
+python -m src.h2.experiments.evaluate_h2_feature_count_v2 --mode all --check-only
+```
+
+사전 검증에 통과한 경우에만 실제 학습을 수행한다.
+
+```powershell
+python -m src.h2.experiments.evaluate_h2_feature_count_v2 --mode all --execute --out outputs/model_results/h2/feature_count_reproduction
+```
+
+기존 결과와 입력 해시를 변경하지 않는다. 최신 팀 코드에서 전체 255개 조합을 재학습한 것은 아니며, 실험 당시 입력 및 참조 결과의 복원이 필요하다.
+
+결과 경로: `outputs/model_results/h2/feature_count_all_v2/`
+
+주요 결과: `subset_summary.csv`, `feature_count_summary.csv`, `descriptive_best_by_k.csv`, `monthly_rankic.csv`, `fit_audit.csv`, `routing.csv`, `run_audit.json`.
+
+## 9. 최종 가설 검정 및 제출 결정
+
+2026-12-06 기준 H2의 공식 가설 검정을 기존 Size 기반에서 부채비율 기반으로 변경하였다.
+
+| 검정 | 추정치 | HAC t | Holm p | 유효월 |
+|---|---:|---:|---:|---:|
+| 기존 Size | −0.001155 | −0.1419 | 0.887265 | 251 |
+| 신규 Debt | +0.004002 | 0.7637 | 0.445802 | 234 |
+
+부채 기반 검정은 예상 부호와 일치하였으나 통계적으로 유의하지 않았다. 제한적인 추가 예측력과 통계적 불확실성을 고려해 H2는 최종 제출 모형에서 제외하였다.
+
+```powershell
+python -m src.run_pipeline --steps hypothesis --run h2_debt_check --device cpu --execute
+```
+
+실제 데이터 기반 통합 실행, 기존 검정 결과와의 동일성 검사, 파이프라인 관련 단위 테스트 14개를 통과하였다. 최종 모형 및 테스트 예측은 변경하지 않았다.
