@@ -30,8 +30,10 @@ steps:
 - name: hypothesis
   what: "2 가설 검정: 가설 4개의 월별 IC·회귀(H2 부채 기반)"
   minutes: 2
-  commands: ["src.evaluation.hypothesis_tests_debt {out}/hypothesis.json"]
-  requires: [data/processed/h1.parquet, data/processed/h3.parquet, data/processed/h2.parquet, data/raw/external_data/Korea_Overall_EPU.xlsx]
+  commands:
+  - src.features.h2_team --execute
+  - "src.evaluation.hypothesis_tests_debt {out}/hypothesis.json --h2-path data/processed/h2_team_20261206.parquet"
+  requires: [data/processed/h1.parquet, data/processed/h3.parquet, data/interim/panel.parquet, data/raw/external_data/Korea_Overall_EPU.xlsx, data/interim/eligibility.parquet, data/raw/h2/monthly.csv, data/raw/h2/h2_debt_hybrid_candidate_2001_2021.csv, data/processed/h2.parquet, data/processed/archive/h2_8features.parquet]
   uses_test: false
 - name: models
   what: "3 baseline·모델 비교: 선형(OLS·Ridge·Huber) → 트리 회귀 → 순위 모델을 같은 16 Fold에서"

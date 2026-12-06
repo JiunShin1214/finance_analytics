@@ -24,6 +24,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('result_json', nargs='?', help='Official pipeline JSON output')
     p.add_argument('--out', help='Separate audit output directory')
+    p.add_argument('--h2-path', help='Explicit H2 feature table')
     a = p.parse_args()
     root = original.ROOT
     if a.result_json and a.out:
@@ -34,16 +35,43 @@ def main():
     if out.exists() or (official is not None and official.exists()):
         raise FileExistsError(f'Choose a new output path: {out}')
     cfg = yaml.safe_load((root/'config/experiment.yaml').read_text(encoding='utf-8'))
-    hp = root / cfg['PATHS']['h2']
+    hp = root / (a.h2_path or cfg['PATHS']['h2'])
     pp = root / cfg['PATHS']['panel']
     print('1/3 Recompute original H1-H4 tests', flush=True)
-    old = original.run(root)
+    old = original.run(root, h2_path=hp) if a.h2_path else original.run(root)
     print('2/3 Compute observed-debt monthly IC and policy regression', flush=True)
     keys = original.KEY
     h = pd.read_parquet(hp, columns=keys+['eligible','debt','debt_raw','policy'])
     h = h.loc[h.base_month.between(*original.BASE_MONTHS)].copy()
     if h.duplicated(keys).any():
         raise ValueError('Duplicate H2 keys')
+    if a.h2_path:
+        from src.features.h2 import BASE_FIRST, BASE_LAST
+
+        panel = pd.read_parquet(
+            pp, columns=['stock_id', 'month', 'eligible']
+        )
+
+        expected = panel.loc[
+            panel.month.between(BASE_FIRST, BASE_LAST)
+            & panel.eligible.eq(True),
+            ['stock_id', 'month']
+        ].rename(columns={'month': 'base_month'})
+
+        expected_keys = pd.MultiIndex.from_frame(
+            expected[keys]
+        ).sort_values()
+
+        actual_keys = pd.MultiIndex.from_frame(
+            h[keys]
+        ).sort_values()
+
+        if not h.eligible.eq(True).fillna(False).all():
+            raise ValueError('H2 contains ineligible rows')
+
+        if not expected_keys.equals(actual_keys):
+            raise ValueError('H2 eligibility differs from team panel')
+
     h = h.loc[h.eligible.eq(True)].copy()
     for col in ['debt','debt_raw','policy']:
         h[col] = pd.to_numeric(h[col], errors='raise').replace([np.inf,-np.inf], np.nan)

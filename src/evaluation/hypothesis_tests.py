@@ -52,12 +52,13 @@ def ols_nw(y: np.ndarray, X: np.ndarray):
     return b, se, t, 2 * stats.t.sf(abs(t), T - X.shape[1]), L, T, simple
 
 
-def run(root: Path) -> dict:
+def run(root: Path, *, h2_path=None) -> dict:
     from src.features.h4 import load_epu
     config = yaml.safe_load((root / 'config/experiment.yaml').read_text(encoding='utf-8'))
 
     def read(name, **kw):
-        return pd.read_parquet(root / config['PATHS'][name], **kw)
+        path = h2_path if name == 'h2' and h2_path is not None else config['PATHS'][name]
+        return pd.read_parquet(root / path, **kw)
 
     returns = read('panel', columns=['stock_id', 'month', 'return'])
     returns['base_month'] = (pd.PeriodIndex(returns.month, freq='M') - 1).astype(str)
