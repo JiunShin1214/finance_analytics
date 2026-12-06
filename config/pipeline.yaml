@@ -28,9 +28,9 @@ steps:
   requires: [data/raw/train_2001_2021__adjusted_monthly_return.csv, data/raw/marcap/marcap-2021.parquet, data/interim/dart_filings.parquet, data/interim/dart_equity_facts.parquet]
   uses_test: false
 - name: hypothesis
-  what: "2 가설 검정: 가설 4개의 월별 IC·회귀(모델을 쓰지 않음)"
+  what: "2 가설 검정: 가설 4개의 월별 IC·회귀(H2 부채 기반)"
   minutes: 2
-  commands: ["src.evaluation.hypothesis_tests {out}/hypothesis.json"]
+  commands: ["src.evaluation.hypothesis_tests_debt {out}/hypothesis.json"]
   requires: [data/processed/h1.parquet, data/processed/h3.parquet, data/processed/h2.parquet, data/raw/external_data/Korea_Overall_EPU.xlsx]
   uses_test: false
 - name: models
