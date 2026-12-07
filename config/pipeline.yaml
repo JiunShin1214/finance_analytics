@@ -28,10 +28,10 @@ steps:
   requires: [data/raw/train_2001_2021__adjusted_monthly_return.csv, data/raw/marcap/marcap-2021.parquet, data/interim/dart_filings.parquet, data/interim/dart_equity_facts.parquet]
   uses_test: false
 - name: hypothesis
-  what: "2 가설 검정: 가설 4개의 월별 IC·회귀(모델을 쓰지 않음)"
+  what: "2 가설 검정: 가설 4개의 월별 IC·회귀(H2 부채 기반)"
   minutes: 2
-  commands: ["src.evaluation.hypothesis_tests {out}/hypothesis.json"]
-  requires: [data/processed/h1.parquet, data/processed/h3.parquet, data/processed/h2.parquet, data/raw/external_data/Korea_Overall_EPU.xlsx]
+  commands: ["src.evaluation.hypothesis_tests_debt {out}/hypothesis.json"]
+  requires: [data/processed/h1.parquet, data/processed/h3.parquet, data/processed/h2.parquet, data/interim/panel.parquet, data/raw/external_data/Korea_Overall_EPU.xlsx]
   uses_test: false
 - name: models
   what: "3 baseline·모델 비교: 선형(OLS·Ridge·Huber) → 트리 회귀 → 순위 모델을 같은 16 Fold에서"
@@ -133,8 +133,8 @@ steps:
 # 팀원 실험: 팀원이 commands와 requires를 채운다(README 12절). 비어 있으면 건너뛴다. 결과는 outputs/model_results/<이름>/monthly_ic.csv
 team:
   h2: {commands: [], requires: []}
-  h4: {commands: [], requires: []}
-  mlp: {commands: ["src.team.dan.results --model mlp --execute"], requires: [outputs/model_results/mlp/predictions.parquet]}
-  catboost: {commands: ["src.team.dan.results --model catboost --execute"], requires: [outputs/model_results/catboost/predictions.parquet]}
-  ebm: {commands: ["src.team.dan.results --model ebm --execute"], requires: [outputs/model_results/ebm/predictions.parquet]}
+  h4: {commands: ["src.team.dan.pipeline --model h4 --execute"], requires: [data/interim/panel.parquet, data/interim/eligibility.parquet, data/processed/h1_components.parquet, data/processed/base_features.parquet, data/processed/h2.parquet, data/processed/h4_epu_current.parquet]}
+  mlp: {commands: ["src.team.dan.pipeline --model mlp --execute"], requires: [data/interim/panel.parquet, data/interim/eligibility.parquet, data/processed/h1_components.parquet, data/processed/base_features.parquet, data/processed/h2.parquet, data/processed/h4_epu_current.parquet]}
+  catboost: {commands: ["src.team.dan.pipeline --model catboost --execute"], requires: [data/interim/panel.parquet, data/interim/eligibility.parquet, data/processed/h1_components.parquet, data/processed/base_features.parquet, data/processed/h2.parquet, data/processed/h4_epu_current.parquet]}
+  ebm: {commands: ["src.team.dan.pipeline --model ebm --execute"], requires: [data/interim/panel.parquet, data/interim/eligibility.parquet, data/processed/h1_components.parquet, data/processed/base_features.parquet, data/processed/h2.parquet, data/processed/h4_epu_current.parquet]}
   rank_average: {commands: [], requires: []}

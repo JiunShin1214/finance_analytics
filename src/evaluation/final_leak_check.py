@@ -354,7 +354,38 @@ def truncate(work: Path, t: str) -> str:
         f.unlink()
     k = sorted((ROOT / "data/raw/external_data").glob("코스피_지수_*.csv"))[-1]
     d = pd.read_csv(k, encoding="cp949")
-    d = d[[c for c in d.columns if not (len(c) == 7 and c[4] == "." and c.replace(".", "-") > t)]]
+    # Keep the full calendar required by require_kospi_months,
+    # but remove all actual future index information.
+    cutoff_col = t.replace("-", ".")
+    monthly_cols = [
+        c for c in d.columns
+        if len(c) == 7 and c[4] == "."
+    ]
+    future_cols = [
+        c for c in monthly_cols
+        if c.replace(".", "-") > t
+    ]
+
+    index_rows = d.iloc[:, 0].astype(str).str.contains("연월말")
+
+    if cutoff_col not in monthly_cols or not index_rows.any():
+        raise ValueError("truncation_kospi_cutoff_missing")
+
+    anchor = float(d.loc[index_rows, cutoff_col].iloc[0])
+
+    if not np.isfinite(anchor) or anchor <= 0:
+        raise ValueError("truncation_kospi_invalid_anchor")
+
+    # Discard every future observation, including unused rows.
+    for col in future_cols:
+        d[col] = np.nan
+        d.loc[index_rows, col] = anchor
+
+    print(
+        f"KOSPI truncation: {t}, "
+        f"masked months={len(future_cols)}",
+        flush=True
+    )
     d.to_csv(ext / k.name, index=False, encoding="utf-8-sig")
     # EPU
     e = pd.read_excel(ROOT / "data/raw/external_data/Korea_Overall_EPU.xlsx", sheet_name="Korean New EPU Index", usecols="A:B")

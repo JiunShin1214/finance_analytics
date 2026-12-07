@@ -2,13 +2,13 @@
   "family": "catboost",
   "sources": [
     {
-      "path": "C:\\Users\\단\\Documents\\GitHub\\finance_analytics\\outputs\\model_results\\trees\\20261127_full\\catboost\\predictions.parquet",
-      "sha256": "c56605651aa9bd0af57edf64868e97791e99dbf5655c78ffec42a8ee28fe531b"
+      "path": "outputs/model_results/catboost/predictions.parquet",
+      "sha256": "c7bd13532c0583edfc309bcd348c8636cab2c3a88d83024d616ade15b2df2896"
     }
   ],
-  "source_rows": 2409768,
+  "source_rows": 1338760,
   "evaluated_rows": 1338760,
-  "excluded_h2_rows": 1071008,
+  "excluded_h2_rows": 0,
   "reference_rows": 133876,
   "groups": [
     {
@@ -24,8 +24,6 @@
       "last_month": "2021-12",
       "nonfinite_scores": 0,
       "key_match": true,
-      "saved_target_max_abs_error": 0.0,
-      "saved_target_mismatch_rows": 0,
       "status": "passed",
       "model": "catboost:monthly_zscore",
       "input_set": "base",
@@ -46,8 +44,6 @@
       "last_month": "2021-12",
       "nonfinite_scores": 0,
       "key_match": true,
-      "saved_target_max_abs_error": 0.0,
-      "saved_target_mismatch_rows": 0,
       "status": "passed",
       "model": "catboost:monthly_zscore",
       "input_set": "base+h1",
@@ -68,8 +64,6 @@
       "last_month": "2021-12",
       "nonfinite_scores": 0,
       "key_match": true,
-      "saved_target_max_abs_error": 0.0,
-      "saved_target_mismatch_rows": 0,
       "status": "passed",
       "model": "catboost:monthly_zscore",
       "input_set": "base+h1+h3",
@@ -90,8 +84,6 @@
       "last_month": "2021-12",
       "nonfinite_scores": 0,
       "key_match": true,
-      "saved_target_max_abs_error": 0.0,
-      "saved_target_mismatch_rows": 0,
       "status": "passed",
       "model": "catboost:monthly_zscore",
       "input_set": "base+h1+h3+h4",
@@ -112,8 +104,6 @@
       "last_month": "2021-12",
       "nonfinite_scores": 0,
       "key_match": true,
-      "saved_target_max_abs_error": 0.0,
-      "saved_target_mismatch_rows": 0,
       "status": "passed",
       "model": "catboost:monthly_zscore",
       "input_set": "base+h3",
@@ -134,8 +124,6 @@
       "last_month": "2021-12",
       "nonfinite_scores": 0,
       "key_match": true,
-      "saved_target_max_abs_error": 0.0,
-      "saved_target_mismatch_rows": 0,
       "status": "passed",
       "model": "catboost:winsor_1_99",
       "input_set": "base",
@@ -156,8 +144,6 @@
       "last_month": "2021-12",
       "nonfinite_scores": 0,
       "key_match": true,
-      "saved_target_max_abs_error": 0.0,
-      "saved_target_mismatch_rows": 0,
       "status": "passed",
       "model": "catboost:winsor_1_99",
       "input_set": "base+h1",
@@ -178,8 +164,6 @@
       "last_month": "2021-12",
       "nonfinite_scores": 0,
       "key_match": true,
-      "saved_target_max_abs_error": 0.0,
-      "saved_target_mismatch_rows": 0,
       "status": "passed",
       "model": "catboost:winsor_1_99",
       "input_set": "base+h1+h3",
@@ -200,8 +184,6 @@
       "last_month": "2021-12",
       "nonfinite_scores": 0,
       "key_match": true,
-      "saved_target_max_abs_error": 0.0,
-      "saved_target_mismatch_rows": 0,
       "status": "passed",
       "model": "catboost:winsor_1_99",
       "input_set": "base+h1+h3+h4",
@@ -222,8 +204,6 @@
       "last_month": "2021-12",
       "nonfinite_scores": 0,
       "key_match": true,
-      "saved_target_max_abs_error": 0.0,
-      "saved_target_mismatch_rows": 0,
       "status": "passed",
       "model": "catboost:winsor_1_99",
       "input_set": "base+h3",
@@ -232,8 +212,30 @@
       "icir": 0.8329278565175385
     }
   ],
+  "coverage": {
+    "expected_groups": 10,
+    "observed_groups": 10
+  },
   "final_test_used": false,
-  "retrained": false,
   "scope": "Saved prediction cohort and rescoring only; training input equivalence is not certified",
-  "passed": true
+  "passed": true,
+  "operation": "verify_saved_predictions",
+  "retrained": false,
+  "verification_operation": "rescore_saved_predictions",
+  "training_run": {
+    "invoked": false,
+    "fit_performed": false,
+    "records": []
+  },
+  "training_origin": {
+    "status": "unrecorded",
+    "records": []
+  },
+  "existing_export_verified": true,
+  "source_provenance": [
+    {
+      "path": "outputs/model_results/trees/20261127_full/catboost/predictions.parquet",
+      "sha256": "c56605651aa9bd0af57edf64868e97791e99dbf5655c78ffec42a8ee28fe531b"
+    }
+  ]
 }

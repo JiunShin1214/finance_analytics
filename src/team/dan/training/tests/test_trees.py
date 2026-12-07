@@ -1,9 +1,10 @@
 """Verify fixed budgets and H2 gating without touching final-test data."""
 
-import unittest
 import os
-from unittest.mock import patch
+import unittest
+
 import numpy as np
+
 from src.team.dan.training import trees as lab
 
 
@@ -11,7 +12,7 @@ class TreeBackendTests(unittest.TestCase):
     @unittest.skipUnless(
         os.environ.get("DAN_RUN_FIT_TESTS") == "1", "set DAN_RUN_FIT_TESTS=1 to fit synthetic data"
     )
-    def test_both_backends_fixed_budget_and_serialization(self):
+    def test_both_backends_fixed_budget_and_serialization(self) -> None:
         import pickle
 
         rng = np.random.default_rng(42)
@@ -40,7 +41,7 @@ class TreeBackendTests(unittest.TestCase):
                     self.assertEqual(saved["estimator"].get_params()["validation_size"], 0)
                     self.assertEqual(saved["estimator"].get_params()["early_stopping_rounds"], 0)
 
-    def test_base_inputs_exclude_h2(self):
+    def test_base_inputs_exclude_h2(self) -> None:
         for names in lab.input_sets().values():
             self.assertFalse(set(names) & set(lab.H2_FOUR + lab.H2_EXTRA))
 

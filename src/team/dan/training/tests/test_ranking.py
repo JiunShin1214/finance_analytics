@@ -1,13 +1,15 @@
 import importlib.util
 import os
 import unittest
+
 import numpy as np
-from src.team.dan.training.ranknet import partner_pool, fit_predict
+
 from src.evaluation import model_test as mt
+from src.team.dan.training.ranknet import fit_predict, partner_pool
 
 
 class RankingChecks(unittest.TestCase):
-    def test_no_future_or_tied_partners(self):
+    def test_no_future_or_tied_partners(self) -> None:
         months = np.array(["a"] * 4 + ["b"] * 3)
         labels = np.array([0, 0, 5, 9, 1, 3, 3])
         pool, start, length = partner_pool(months, labels)
@@ -22,7 +24,7 @@ class RankingChecks(unittest.TestCase):
         os.environ.get("DAN_RUN_FIT_TESTS") == "1" and importlib.util.find_spec("torch"),
         "PyTorch required for fit check",
     )
-    def test_pairwise_learns_correct_direction(self):
+    def test_pairwise_learns_correct_direction(self) -> None:
         import torch
 
         torch.set_num_threads(2)
@@ -42,7 +44,7 @@ class RankingChecks(unittest.TestCase):
         )
         np.testing.assert_array_equal(a, c)
 
-    def test_percentile_ties_and_future_month_independence(self):
+    def test_percentile_ties_and_future_month_independence(self) -> None:
         import pandas as pd
 
         y = pd.Series([1.0, 1.0, 3.0, 100.0, -100.0])

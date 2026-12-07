@@ -5,12 +5,19 @@ the RankNet optimizer is not XGBoost's LambdaRank gradient implementation.
 """
 
 from __future__ import annotations
+
 import time
+
 import numpy as np
-from src.team.dan.training import mlp as shared
+
+from src.team.dan.training import common as shared
+
+from .neural import cpu_state
+from .neural import fit_predict as fit_regression
+from .types import Array, Config, Device, FitResult, Record, Scorer
 
 
-def partner_pool(months, grades):
+def partner_pool(months: Array, grades: Array) -> tuple[Array, Array, Array]:
     """Eligible peers, pooled by month and anchor grade; no cross-month/tied pairs."""
     months, grades = np.asarray(months), np.asarray(grades)
     if len(months) != len(grades) or not np.isin(grades, np.arange(10)).all():
@@ -31,21 +38,21 @@ def partner_pool(months, grades):
 
 
 def fit_predict(
-    x,
-    y,
-    inner_x,
-    out_x,
-    params,
-    settings,
-    device,
-    epochs,
+    x: Array,
+    y: Array,
+    inner_x: Array,
+    out_x: Array,
+    params: Record,
+    settings: Config,
+    device: Device,
+    epochs: int,
     *,
-    inner_scorer=None,
-    fit_months=None,
-    objective="percentile",
-):
+    inner_scorer: Scorer | None = None,
+    fit_months: Array | None = None,
+    objective: str = "percentile",
+) -> FitResult:
     if objective == "percentile":
-        return shared.fit_predict(
+        return fit_regression(
             x, y, inner_x, out_x, params, settings, device, epochs, inner_scorer=inner_scorer
         )
     if objective != "decile" or fit_months is None:
@@ -55,7 +62,18 @@ def fit_predict(
     )
 
 
-def fit_pairwise(x, y, months, inner_x, out_x, params, settings, device, epochs, scorer):
+def fit_pairwise(
+    x: Array,
+    y: Array,
+    months: Array,
+    inner_x: Array,
+    out_x: Array,
+    params: Record,
+    settings: Config,
+    device: Device,
+    epochs: int,
+    scorer: Scorer | None,
+) -> FitResult:
     import torch
     from torch import nn
 
@@ -64,7 +82,10 @@ def fit_pairwise(x, y, months, inner_x, out_x, params, settings, device, epochs,
         torch.cuda.manual_seed_all(settings["random_state"])
     torch.use_deterministic_algorithms(True)
     mean, scale = shared.train_scaler(x)
-    tensor = lambda a: torch.as_tensor(a, dtype=torch.float32, device=device)
+
+    def tensor(a):
+        return torch.as_tensor(a, dtype=torch.float32, device=device)
+
     xt = tensor((x - mean) / scale)
     yt = tensor(y)
     layers = []
@@ -190,10 +211,12 @@ def fit_pairwise(x, y, months, inner_x, out_x, params, settings, device, epochs,
             cuda_graph=use_graph,
             seconds=time.perf_counter() - started,
             stop_reason="fixed_epoch_budget",
-            optimizer_state=shared.cpu_state(optimizer.state_dict()),
+            optimizer_state=cpu_state(optimizer.state_dict()),
             torch_rng_state=torch.get_rng_state(),
             cuda_rng_state=torch.cuda.get_rng_state_all() if device == "cuda" else [],
-            pair_policy="8 valid different-decile peers per anchor, with replacement, each epoch; seed 0",
+            pair_policy=(
+                "8 valid different-decile peers per anchor, with replacement, each epoch; seed 0"
+            ),
             pair_loss="mean softplus(-sign(label_i-label_j)*(score_i-score_j)); no NDCG weighting",
         ),
     )
