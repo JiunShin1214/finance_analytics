@@ -16,12 +16,7 @@ class H2HypothesisIntegrationTests(unittest.TestCase):
 
         self.assertEqual(
             step["commands"],
-            [
-                "src.features.h2_team --execute",
-                "src.evaluation.hypothesis_tests_debt "
-                "{out}/hypothesis.json "
-                "--h2-path data/processed/h2_team_20261206.parquet"
-            ],
+            ["src.evaluation.hypothesis_tests_debt {out}/hypothesis.json"],
         )
 
     def test_hypothesis_does_not_use_test_period(self):

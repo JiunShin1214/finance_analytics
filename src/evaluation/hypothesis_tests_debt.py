@@ -45,32 +45,17 @@ def main():
     h = h.loc[h.base_month.between(*original.BASE_MONTHS)].copy()
     if h.duplicated(keys).any():
         raise ValueError('Duplicate H2 keys')
-    if a.h2_path:
-        from src.features.h2 import BASE_FIRST, BASE_LAST
-
-        panel = pd.read_parquet(
-            pp, columns=['stock_id', 'month', 'eligible']
-        )
-
-        expected = panel.loc[
-            panel.month.between(BASE_FIRST, BASE_LAST)
-            & panel.eligible.eq(True),
-            ['stock_id', 'month']
-        ].rename(columns={'month': 'base_month'})
-
-        expected_keys = pd.MultiIndex.from_frame(
-            expected[keys]
-        ).sort_values()
-
-        actual_keys = pd.MultiIndex.from_frame(
-            h[keys]
-        ).sort_values()
-
-        if not h.eligible.eq(True).fillna(False).all():
-            raise ValueError('H2 contains ineligible rows')
-
-        if not expected_keys.equals(actual_keys):
-            raise ValueError('H2 eligibility differs from team panel')
+    # Keep only rows eligible in the common panel, in memory (2026-12-07). h2.parquet still carries
+    # 241 rows made under an older eligibility; the result equals the separately saved team table.
+    from src.features.h2 import BASE_FIRST, BASE_LAST
+    panel = pd.read_parquet(pp, columns=['stock_id', 'month', 'eligible'])
+    expected = panel.loc[panel.month.between(BASE_FIRST, BASE_LAST) & panel.eligible.eq(True),
+                         ['stock_id', 'month']].rename(columns={'month': 'base_month'})
+    h = h.merge(expected, on=keys, how='right', validate='one_to_one', indicator=True)
+    if not h.pop('_merge').eq('both').all():
+        raise ValueError('H2 table misses eligible panel rows')
+    if not h.eligible.eq(True).fillna(False).all():
+        raise ValueError('H2 contains ineligible rows')
 
     h = h.loc[h.eligible.eq(True)].copy()
     for col in ['debt','debt_raw','policy']:
