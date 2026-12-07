@@ -92,7 +92,7 @@ python -m src.run_pipeline --steps team_h4,team_mlp,team_catboost,team_ebm,summa
 - MLP 100·200·500회는 과거 학습 중 내부 검증을 비교했다. 100회 외부 검증은 네 목표값 모두 완료했으며, 200회 외부 검증은 실행하지 않았다. 500회 입력별 결과와 100회 최종 입력 결과를 섞어 입력 추가 효과를 계산하지 않는다.
 - `outputs/model_results/mlp/model_comparison.csv`는 보고서 표 7의 시작 설정 CPU XGB(평균 IC 0.11606420035587141) 대비 13개 비교다. 기존 7개는 팀 models.json의 원 검정값을 재사용했고 추가 6개는 192개월 월별 IC로 계산했다. Newey–West 시차 4·양측 t분포(자유도 191)·Holm 13개 보정이다.
 - `outputs/model_results/ebm/term_importance.csv`는 윈저 목표·H2 제외·최종 입력의 EBM 자체 항 분해다. 전체 기여와 월평균을 뺀 종목 구분 기여를 수익률 %p로 표시한다. 학습된 상호작용은 없는 Fold의 월을 0으로 계산했다. IC 개선량·인과효과·SHAP 비중이 아니다.
-- H4 재생성 174,952행은 기존 입력과 키·값·결측·가용성·EPU월이 일치했다. 저장 바이트 동일성과 값 일치는 구분한다.
+- H4 단독 결과는 공유 H4 표(`data/processed/h4_epu_current.parquet`, 174,710행 = 기준월 2000-12~2021-11의 적격 종목×월)로 다시 학습했다(2026-12-07, `audit.json`의 `h4_sha256`이 이 표의 지문). 이전에 쓰던 174,952행 표로 만든 결과와 예측 점수 401,628행·월별 IC·요약·Fold 표·검정 표가 같았다(차이 0). 저장 바이트 동일성과 값 일치는 구분한다.
 - H4 단독 세 모델도 구성별 공통 키 133,876개와 일치했다. OLS·Ridge는 평균 IC 0.008268·ICIR 0.065411, LightGBM은 IC 0.034843·ICIR 0.367606이다. 별도의 Spearman 계산으로 576개 월별 IC를 확인했다. OLS·Ridge의 예측 점수는 다르지만 월별 순위가 거의 같아 표시된 성능이 같다.
 - H4 단독 평균 IC=0의 Newey–West 양측 검정(시차 4, 자유도 191)을 세 모델끼리 Holm 보정하면 OLS·Ridge p=0.881837, LightGBM p=0.0000244054다(`mean_ic_tests.csv`). 입력의 EPU×MOM 자체에 모멘텀이 포함돼 있으므로, 이 검정은 EPU의 추가 예측력이나 H4 방향 가설의 입증이 아니다.
 - 통합 검사 43개 중 42개를 통과했다. CatBoost·EBM 합성 학습 및 직렬화 검사를 포함한다. 로컬 PyTorch 부재로 Pairwise 합성 학습 검사 1개는 건너뛰었다. 합성 학습은 `DAN_RUN_FIT_TESTS=1`일 때 실행한다. 빈 outputs의 실행 계획·분기·실패 시 중단은 검사했으나, 빈 outputs에서 모든 모델을 끝까지 새로 학습하는 검사는 수행하지 않았다.

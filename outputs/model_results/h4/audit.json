@@ -46,8 +46,8 @@
     "objective": "regression"
   },
   "trees": 500,
-  "h4_sha256": "c37caf59bebfee652728b456e7c35f43c5957250568ab53ee609d603aa299973",
-  "code_sha256": "0891ed2e3111be0f2e9269f49f0fb76222c5655fab8357fa54e0d45f92f7eda8",
+  "h4_sha256": "458c08e439c572a96b0b75ce3eea34cf48058c46d35bf69abecc083f83b89abc",
+  "code_sha256": "0c533966b570a981f38829cb04638c881139a9ce4b338fc1940d53810f9a9d01",
   "final_test_used": false,
   "hypothesis_direction_confirmed": false,
   "versions": {
@@ -56,16 +56,148 @@
     "scikit-learn": "1.9.1",
     "lightgbm": "4.7.0"
   },
-  "operation": "verify_saved_predictions",
-  "retrained": false,
+  "operation": "train_then_verify",
+  "retrained": true,
   "verification_operation": "rescore_saved_predictions",
   "training_run": {
-    "invoked": false,
-    "fit_performed": false,
-    "records": []
+    "invoked": true,
+    "fit_performed": true,
+    "records": [
+      {
+        "fit_metadata": {
+          "passed": true,
+          "reference_rows": 133876,
+          "months": 192,
+          "folds": 16,
+          "features": [
+            "x_epu_raw",
+            "x_h4_interaction"
+          ],
+          "target": "monthly_zscore",
+          "missing": "common zero-filled inputs; targets not filled",
+          "input_transform": "H4 EPU and interaction unchanged by common rank preprocessing; fit-only standardization",
+          "fit_years": "common fold fit rows; inner year reserved; no refit after selection",
+          "ridge_lambdas": [
+            0.0001,
+            0.001,
+            0.01,
+            0.1,
+            1,
+            10
+          ],
+          "ridge_alpha": "lambda * fit rows",
+          "lgbm": {
+            "boosting": "gbdt",
+            "device_type": "cpu",
+            "max_depth": 3,
+            "num_leaves": 8,
+            "learning_rate": 0.01,
+            "min_data_in_leaf": 1,
+            "min_sum_hessian_in_leaf": 0.001,
+            "lambda_l1": 0.0,
+            "lambda_l2": 0.0,
+            "min_gain_to_split": 0.0,
+            "bagging_fraction": 1.0,
+            "bagging_freq": 0,
+            "feature_fraction": 1.0,
+            "feature_fraction_bynode": 1.0,
+            "max_bin": 256,
+            "metric": "None",
+            "deterministic": true,
+            "force_row_wise": true,
+            "seed": 0,
+            "verbose": -1,
+            "num_threads": 2,
+            "feature_pre_filter": false,
+            "objective": "regression"
+          },
+          "trees": 500,
+          "h4_sha256": "458c08e439c572a96b0b75ce3eea34cf48058c46d35bf69abecc083f83b89abc",
+          "code_sha256": "0c533966b570a981f38829cb04638c881139a9ce4b338fc1940d53810f9a9d01",
+          "final_test_used": false,
+          "hypothesis_direction_confirmed": false,
+          "versions": {
+            "numpy": "2.5.4",
+            "pandas": "3.1.0",
+            "scikit-learn": "1.9.1",
+            "lightgbm": "4.7.0"
+          }
+        },
+        "fold_table": {
+          "path": "fold_table.csv",
+          "sha256": "b409f099b4cc7049f5b0ad35b890f0a94a771add4cd886ed4d313986b468fbbb"
+        }
+      }
+    ]
   },
   "training_origin": {
-    "status": "unrecorded",
-    "records": []
+    "status": "recorded",
+    "records": [
+      {
+        "fit_metadata": {
+          "passed": true,
+          "reference_rows": 133876,
+          "months": 192,
+          "folds": 16,
+          "features": [
+            "x_epu_raw",
+            "x_h4_interaction"
+          ],
+          "target": "monthly_zscore",
+          "missing": "common zero-filled inputs; targets not filled",
+          "input_transform": "H4 EPU and interaction unchanged by common rank preprocessing; fit-only standardization",
+          "fit_years": "common fold fit rows; inner year reserved; no refit after selection",
+          "ridge_lambdas": [
+            0.0001,
+            0.001,
+            0.01,
+            0.1,
+            1,
+            10
+          ],
+          "ridge_alpha": "lambda * fit rows",
+          "lgbm": {
+            "boosting": "gbdt",
+            "device_type": "cpu",
+            "max_depth": 3,
+            "num_leaves": 8,
+            "learning_rate": 0.01,
+            "min_data_in_leaf": 1,
+            "min_sum_hessian_in_leaf": 0.001,
+            "lambda_l1": 0.0,
+            "lambda_l2": 0.0,
+            "min_gain_to_split": 0.0,
+            "bagging_fraction": 1.0,
+            "bagging_freq": 0,
+            "feature_fraction": 1.0,
+            "feature_fraction_bynode": 1.0,
+            "max_bin": 256,
+            "metric": "None",
+            "deterministic": true,
+            "force_row_wise": true,
+            "seed": 0,
+            "verbose": -1,
+            "num_threads": 2,
+            "feature_pre_filter": false,
+            "objective": "regression"
+          },
+          "trees": 500,
+          "h4_sha256": "458c08e439c572a96b0b75ce3eea34cf48058c46d35bf69abecc083f83b89abc",
+          "code_sha256": "0c533966b570a981f38829cb04638c881139a9ce4b338fc1940d53810f9a9d01",
+          "final_test_used": false,
+          "hypothesis_direction_confirmed": false,
+          "versions": {
+            "numpy": "2.5.4",
+            "pandas": "3.1.0",
+            "scikit-learn": "1.9.1",
+            "lightgbm": "4.7.0"
+          }
+        },
+        "fold_table": {
+          "path": "fold_table.csv",
+          "sha256": "b409f099b4cc7049f5b0ad35b890f0a94a771add4cd886ed4d313986b468fbbb"
+        }
+      }
+    ]
   }
 }
