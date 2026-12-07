@@ -1,6 +1,6 @@
 """H4 특징표: Cho–Kim(2023) 한국 EPU(월 공통) × 팀 11개월 모멘텀.
 
-정의(config H4, 팀원 h4_epu_current.parquet와 같음. 2026-11-26 새 EPU 파일로 174,952행 값·결측 위치 동일 확인).
+정의(config H4, 공유 h4_epu_current.parquet와 같음. 2026-12-08 공유 표 174,710행 = 기준월 적격 종목×월과 값·결측 위치 동일 확인).
 - epu_raw        = 「Korean New EPU Index」 News-based EPU Index. 기준월 t에 EPU(t − epu_lag_months), 기본 0.
 - mom            = mom 표(H1과 같은 t−11~t−1 정확히 11개 달력월 누적 원수익률). mom_available이 아니면 결측.
 - h4_interaction = epu_raw × mom. 두 열 모두 값 그대로 쓴다(순위·z 변환 안 함).

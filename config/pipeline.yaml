@@ -137,4 +137,3 @@ team:
   mlp: {commands: ["src.team.dan.pipeline --model mlp --execute"], requires: [data/interim/panel.parquet, data/interim/eligibility.parquet, data/processed/h1_components.parquet, data/processed/base_features.parquet, data/processed/h2.parquet, data/processed/h4_epu_current.parquet]}
   catboost: {commands: ["src.team.dan.pipeline --model catboost --execute"], requires: [data/interim/panel.parquet, data/interim/eligibility.parquet, data/processed/h1_components.parquet, data/processed/base_features.parquet, data/processed/h2.parquet, data/processed/h4_epu_current.parquet]}
   ebm: {commands: ["src.team.dan.pipeline --model ebm --execute"], requires: [data/interim/panel.parquet, data/interim/eligibility.parquet, data/processed/h1_components.parquet, data/processed/base_features.parquet, data/processed/h2.parquet, data/processed/h4_epu_current.parquet]}
-  rank_average: {commands: [], requires: []}

@@ -124,7 +124,7 @@ H1(i,t)   = [-Z(Size(i,t)) + Z(B/M(i,t)) + Z(Mom(i,t))] / 3
 - 1단계는 부채비율이 관측된 적격 종목만 쓴다. 2단계는 Newey–West 표준오차(시차 `L = floor(4(T/100)^(2/9))`, T = 월 수)로 검정하고 네 가설을 Holm으로 보정한다.
 - 결과: γ = +0.004(t 0.76, Holm p 0.45), 234개월(기준월 2002-06~2021-11). 평균 IC α는 −0.024(t −4.05)로, 부채비율이 높은 종목은 평균적으로 다음 달 순위가 낮았다. 완화적인 달에 이 차이가 줄어드는 방향은 예상과 같지만 유의하지 않다.
 - 모델 비교에서는 부채비율을 매달 적격 종목 안에서 1%/99% 윈저 → z로 바꾼 값과, 정책점수 × 그 값을 입력으로 넣었다. 검증 평균 IC를 낮춰(−0.0013, t −1.84) 최종 입력에서 뺐다(0절).
-- 중간보고서는 기업규모(Size)를 썼고, 모델 입력과 같은 변수를 검정하도록 부채비율로 바꿨다.
+- 중간보고서는 기업규모(Size)를 썼고, 기업별 자금조달 부담을 더 직접 반영하는 부채비율로 바꿨다(보고서 표 3).
 - 코드: `src/features/h2.py`(특징표 `data/processed/h2.parquet`), `src/evaluation/hypothesis_tests_debt.py`(검정). 팀원 쪽 상세(확장 변수 8개, 실험 기록)는 [src/h2/README_H2.md](src/h2/README_H2.md).
 
 ### H3. EWMA 총변동성
@@ -162,7 +162,7 @@ H4 상호작용     = N(t) × Mom(i,t)
 - Mom은 H1과 같은 11개 달력월 누적수익률이고, 1단계는 11개월이 모두 있는 적격 종목만 쓴다. Z(N)과 검정 방식(Newey–West, Holm)은 H2와 같다.
 - 결과: γ = −0.015(t −1.67, Holm p 0.19), 251개월(기준월 2001-01~2021-11). 평균 모멘텀 IC α는 +0.026(t 2.57). 불확실성이 높은 달에 모멘텀 효과가 약해지는 방향은 예상과 같지만 유의하지 않다.
 - 모델 입력은 EPU와 EPU × Mom 두 열을 순위로 바꾸지 않고 값 그대로 넣는다. 검증 평균 IC를 높여(+0.0009, t 0.95) 최종 입력에 넣었다(0절).
-- 처음 명세는 직접 모은 뉴스 기사 비율이었고, 최종은 공개된 EPU 지수를 쓴다. 코드: `src/features/h4.py`(특징표 `data/processed/h4_epu_current.parquet`).
+- 처음 명세는 직접 모은 뉴스 기사 비율이었다. 장기간 일관된 월별 자료가 있고 지수 구성 방법에 선행연구가 있는 Cho–Kim EPU를 정책 불확실성의 대리 지표로 바꿔 쓴다(보고서 표 3). 코드: `src/features/h4.py`(특징표 `data/processed/h4_epu_current.parquet`).
 
 ## 3. 데이터와 정보시점
 
@@ -403,7 +403,7 @@ python -m src.pipeline --stage h1-mean-tests --execute
 
 ### 파이프라인에 팀원 실험 넣기
 
-칸은 `config/pipeline.yaml`의 `team` 아래 6개다: `h2`, `h4`, `mlp`, `catboost`, `ebm`, `rank_average`. 다른 실험이면 같은 모양으로 한 줄을 더한다.
+칸은 `config/pipeline.yaml`의 `team` 아래 5개다: `h2`, `h4`, `mlp`, `catboost`, `ebm`. 다른 실험이면 같은 모양으로 한 줄을 더한다.
 
 1. 코드를 `src/team/<이름>/`에 두고 `python -m src.team.<이름>.<모듈> ...` 한 줄로 실행되게 한다. 2022년 이후 자료는 읽지 않고, 모델·설정은 검증(2006~2021) IC로만 고른다.
 2. 결과를 `outputs/model_results/<칸 이름>/monthly_ic.csv`에 저장한다(예: `outputs/model_results/mlp/monthly_ic.csv`). 사람 이름 폴더가 아니라 칸 이름 폴더여야 파이프라인이 읽는다. 열은 `target_month, model, input_set, n, ic`다. 통과 조건은 다섯 가지다.
@@ -415,7 +415,7 @@ python -m src.pipeline --stage h1-mean-tests --execute
 
    평가 표본은 공통 함수(`mt.validation_rows`)로 만들고, 자동 검사는 달별 채점 종목 수를 대조한다. 종목·목표월 키까지 맞추기 위해 예측도
    `outputs/model_results/<칸 이름>/predictions.parquet`(열 `stock_id, target_month, model, input_set, score`)로 함께 저장한다. 팀원 결과를
-   합칠 때 이 키를 공통 표본과 한 번 대조하고, 그 키로 정답을 붙여 다시 채점한다. 순위 평균(rank_average)도 이 파일로 만든다.
+   합칠 때 이 키를 공통 표본과 한 번 대조하고, 그 키로 정답을 붙여 다시 채점한다.
 3. `config/pipeline.yaml`에서는 자기 칸의 `commands`(명령)와 `requires`(꼭 있어야 하는 파일)만 채운다. 다른 줄은 공용이라 고치지 않는다. 명령은 `python -m` 뒤의 부분만 쓴다. 예: `mlp: {commands: ["src.team.<이름>.mlp --execute"], requires: [data/processed/base_features.parquet]}`. 비어 있거나 입력이 없으면 이유를 적고 건너뛴다.
 4. `python -m src.run_pipeline --steps team_mlp,summary`로 실행할 수 있는지 보고, `--execute`를 붙여 실행한다. 형식 검사는 team_mlp 단계가 하고, 모델·입력별 평균 IC·ICIR은 summary 단계가 `outputs/final/run_summary.json`에 쓴다.
 
