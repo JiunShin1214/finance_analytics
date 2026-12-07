@@ -37,6 +37,15 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(rows.loc['data/raw/box/', 'files'], 2)                          # 폴더는 한 줄
         self.assertNotIn('data/raw/.gitkeep', rows.index)
 
+    def test_final_check_with_and_without_development_tables(self):
+        from src.data_manifest import final_check
+        done = {'h1': {'vs_development': {'rows': 1200, 'violations': {}, 'allowed': {'z_bm': 3, 'h1': 3}}}}
+        self.assertEqual(final_check(Path('data/final/h1.parquet'), done), '2021년까지 1,200행을 학습용 표와 비교: 허용 안 된 차이 0열, 허용된 차이 6칸')
+        # 학습용 표 없이 최종 표만 만든 폴더(2026-12-08 깨끗한 폴더 시험에서 KeyError로 멈췄던 경우)
+        skipped = {'h1': {'vs_development': {'skipped': 'development_table_missing', 'path': 'x', 'violations': {}}}}
+        self.assertEqual(final_check(Path('data/final/h1.parquet'), skipped), '학습용 표가 없어 2021년까지 비교는 건너뜀')
+        self.assertEqual(final_check(Path('data/final/h1.parquet'), {}), '')
+
 
 if __name__ == '__main__':
     unittest.main()

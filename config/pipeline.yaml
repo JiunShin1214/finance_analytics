@@ -94,9 +94,9 @@ steps:
   requires: [data/final/base_features.parquet, models/final/xgb_pairwise__base_h1_h3_h4.ubj]
   uses_test: true
 - name: analysis
-  what: "13 분석: 성과·금리 국면·크기·포트폴리오·요인·학습 없는 점수·SHAP 그림, 부트스트랩·거래비용"
-  minutes: 20
-  commands: ["src.evaluation.final_analysis {validation} {predict} {out}", "src.evaluation.final_robustness light {validation} {predict} {out}"]
+  what: "13 분석: 성과·금리 국면·크기·포트폴리오·요인·학습 없는 점수·SHAP 그림, 부트스트랩·거래비용, 보고서 그림 9개(분석 폴더의 report_figures)"
+  minutes: 25
+  commands: ["src.evaluation.final_analysis {validation} {predict} {out}", "src.evaluation.final_robustness light {validation} {predict} {out}", "src.evaluation.report_figures {validation} {predict} {out}"]
   requires: ["{validation}", "{predict}", data/final/base_features.parquet]
   uses_test: true
 - name: robustness

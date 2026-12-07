@@ -216,6 +216,8 @@ $env:OPENDART_API_KEY = '<발급받은 키>'
 - 팀원이 만든 H2·H4 학습용 표(`data/processed/h2.parquet`, `h4_epu_current.parquet`). 파이프라인이 다시 만들지 않으므로 위 드라이브의
   `data` 폴더에서 받은 그대로 둔다. 가설 검정, 모델 비교, 입력 선택, 튜닝, 검증 단계가 읽는다. H4는 최종 표 단계가 코드로 새로 계산한
   값의 2021년까지 부분이 이 표와 같은지 확인하고, 다르면 멈춘다.
+- 보고서 그림 9개를 그리는 코드(`src/evaluation/report_figures.py`). 분석 단계(`analysis`)가 저장된 검증·예측 결과로
+  `outputs/analysis/final/report_figures/`에 다시 그린다. 그림 번호와 파일 이름의 대응은 그 파일 첫 부분에 있다.
 - 고정된 모델 파일과 기록(`models/final/`의 `.ubj`, `.json`, GPU로 학습). 최종 모델은 `xgb_pairwise__base_h1_h3_h4`.
   같은 설정을 CPU로 학습한 비교용 모델은 `models/final_cpu/`.
 

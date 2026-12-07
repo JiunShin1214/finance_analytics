@@ -99,6 +99,8 @@ def final_check(path: Path, history: dict) -> str:
     h = history.get(FINAL_TABLE_KEYS.get(path.stem, path.stem), {}).get('vs_development')
     if not h:
         return ''
+    if h.get('skipped'):        # 학습용 표가 없는 폴더(드라이브 자료만 받은 PC 등): 최종 표 단계가 비교를 건너뛰고 기록만 남김
+        return '학습용 표가 없어 2021년까지 비교는 건너뜀'
     allowed = sum(h.get('allowed', {}).values())
     return f"2021년까지 {h['rows']:,}행을 학습용 표와 비교: 허용 안 된 차이 {len(h.get('violations', {}))}열, 허용된 차이 {allowed}칸"
 
