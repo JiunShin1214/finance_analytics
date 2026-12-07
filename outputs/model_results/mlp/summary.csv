@@ -1,0 +1,5 @@
+rows,unique_keys,null_key_rows,duplicate_key_rows,outside_period_rows,missing_keys,additional_keys,months,first_month,last_month,nonfinite_scores,key_match,saved_target_max_abs_error,saved_target_mismatch_rows,status,model,input_set,target,mean_ic,icir
+133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed,mlp:decile,base+h1+h3+h4,decile,0.10274773297667979,0.9707572222888239
+133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed,mlp:monthly_zscore,base+h1+h3+h4,monthly_zscore,0.07589242602514153,0.8206037618054499
+133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed,mlp:percentile,base+h1+h3+h4,percentile,0.10239748364357754,1.0407487513197546
+133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed,mlp:winsor_1_99,base+h1+h3+h4,winsor_1_99,0.06650978690072952,0.6397875215913013

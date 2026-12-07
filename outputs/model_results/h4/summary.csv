@@ -1,0 +1,4 @@
+model,input_set,mean_ic,icir,rows,unique_keys,null_key_rows,duplicate_key_rows,outside_period_rows,missing_keys,additional_keys,months,first_month,last_month,nonfinite_scores,key_match,saved_target_max_abs_error,saved_target_mismatch_rows,status
+h4_lgb_reg:monthly_zscore,h4_only,0.03484346384977172,0.36760630099642067,133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed
+h4_ols:monthly_zscore,h4_only,0.008268209135529257,0.06541113392092825,133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed
+h4_ridge:monthly_zscore,h4_only,0.008268232080029332,0.06541132685884768,133876,133876,0,0,0,0,0,192,2006-01,2021-12,0,True,0.0,0,passed

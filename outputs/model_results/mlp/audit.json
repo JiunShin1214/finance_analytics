@@ -1,0 +1,127 @@
+{
+  "family": "mlp",
+  "sources": [
+    {
+      "path": "outputs/model_results/mlp/predictions.parquet",
+      "sha256": "6e69bf4db01752dbab64ffd46a79319eaac5dd7123a0b4d895b4aa0c4e45b0af"
+    }
+  ],
+  "source_rows": 535504,
+  "evaluated_rows": 535504,
+  "excluded_h2_rows": 0,
+  "reference_rows": 133876,
+  "groups": [
+    {
+      "rows": 133876,
+      "unique_keys": 133876,
+      "null_key_rows": 0,
+      "duplicate_key_rows": 0,
+      "outside_period_rows": 0,
+      "missing_keys": 0,
+      "additional_keys": 0,
+      "months": 192,
+      "first_month": "2006-01",
+      "last_month": "2021-12",
+      "nonfinite_scores": 0,
+      "key_match": true,
+      "status": "passed",
+      "model": "mlp:decile",
+      "input_set": "base+h1+h3+h4",
+      "target": "decile",
+      "mean_ic": 0.10274773297667979,
+      "icir": 0.9707572222888239
+    },
+    {
+      "rows": 133876,
+      "unique_keys": 133876,
+      "null_key_rows": 0,
+      "duplicate_key_rows": 0,
+      "outside_period_rows": 0,
+      "missing_keys": 0,
+      "additional_keys": 0,
+      "months": 192,
+      "first_month": "2006-01",
+      "last_month": "2021-12",
+      "nonfinite_scores": 0,
+      "key_match": true,
+      "status": "passed",
+      "model": "mlp:monthly_zscore",
+      "input_set": "base+h1+h3+h4",
+      "target": "monthly_zscore",
+      "mean_ic": 0.07589242602514153,
+      "icir": 0.8206037618054499
+    },
+    {
+      "rows": 133876,
+      "unique_keys": 133876,
+      "null_key_rows": 0,
+      "duplicate_key_rows": 0,
+      "outside_period_rows": 0,
+      "missing_keys": 0,
+      "additional_keys": 0,
+      "months": 192,
+      "first_month": "2006-01",
+      "last_month": "2021-12",
+      "nonfinite_scores": 0,
+      "key_match": true,
+      "status": "passed",
+      "model": "mlp:percentile",
+      "input_set": "base+h1+h3+h4",
+      "target": "percentile",
+      "mean_ic": 0.10239748364357754,
+      "icir": 1.0407487513197546
+    },
+    {
+      "rows": 133876,
+      "unique_keys": 133876,
+      "null_key_rows": 0,
+      "duplicate_key_rows": 0,
+      "outside_period_rows": 0,
+      "missing_keys": 0,
+      "additional_keys": 0,
+      "months": 192,
+      "first_month": "2006-01",
+      "last_month": "2021-12",
+      "nonfinite_scores": 0,
+      "key_match": true,
+      "status": "passed",
+      "model": "mlp:winsor_1_99",
+      "input_set": "base+h1+h3+h4",
+      "target": "winsor_1_99",
+      "mean_ic": 0.06650978690072952,
+      "icir": 0.6397875215913013
+    }
+  ],
+  "coverage": {
+    "expected_groups": 4,
+    "observed_groups": 4
+  },
+  "final_test_used": false,
+  "scope": "Saved prediction cohort and rescoring only; training input equivalence is not certified",
+  "passed": true,
+  "operation": "verify_saved_predictions",
+  "retrained": false,
+  "verification_operation": "rescore_saved_predictions",
+  "training_run": {
+    "invoked": false,
+    "fit_performed": false,
+    "records": []
+  },
+  "training_origin": {
+    "status": "unrecorded",
+    "records": []
+  },
+  "existing_export_verified": true,
+  "source_provenance": [
+    {
+      "path": "Drive: finance_analytics_mlp/epoch100 final-input four-objective predictions",
+      "sha256": "a1555117ca0beff65f385777808586d37235c9993e99c4c6b3ba2402a2cfb421"
+    }
+  ],
+  "epochs": 100,
+  "input_count": 30,
+  "h2": false,
+  "selection": "historical 100/200/500 inner-validation comparison; 100-epoch inner candidate selection; 16 outer folds refitted",
+  "historical_500_results": "prior Git commit; no mixed-epoch input comparisons in this export",
+  "comparison_reference_sha256": "0c7be43aa7e4cdad0c8a506c40b8ad6d0dfc3e71330b58dc46984f635b3f29f7"
+}
