@@ -1,0 +1,10 @@
+model,input_set,months,mean_ic,icir
+lgb_rankreg,historical_cpu_base+h1+h3+h4,192,0.11686177131955029,0.9954592320683979
+lgb_rankreg,historical_cpu_base+h1+h3+h4+h2_8_gate95_5_eligibility_aligned,192,0.11690515397707014,0.9953482926011682
+lgb_rankreg,historical_cpu_base+h1+h3+h4+h2_8_gate95_5_historical,192,0.1169053239074971,0.9953499005555895
+xgb_pairwise,historical_cpu_base+h1+h3+h4,192,0.11945998408059101,1.0592005370859428
+xgb_pairwise,historical_cpu_base+h1+h3+h4+h2_8_gate95_5_eligibility_aligned,192,0.11948440596304184,1.0589881720591163
+xgb_pairwise,historical_cpu_base+h1+h3+h4+h2_8_gate95_5_historical,192,0.1194843587970168,1.0589874130174965
+xgb_rankreg,historical_cpu_base+h1+h3+h4,192,0.11658098425846188,0.996240338191568
+xgb_rankreg,historical_cpu_base+h1+h3+h4+h2_8_gate95_5_eligibility_aligned,192,0.11662353284179544,0.9961997219598019
+xgb_rankreg,historical_cpu_base+h1+h3+h4+h2_8_gate95_5_historical,192,0.1166237285929231,0.9962035719124744

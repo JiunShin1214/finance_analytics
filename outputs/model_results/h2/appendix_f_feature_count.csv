@@ -1,0 +1,9 @@
+model,k,subsets,mean_delta,median_delta,min_delta,max_delta,positive_subsets,best_subset
+xgb_pairwise,1,8,-8.834681774153223e-06,-4.076788651808163e-06,-5.6936752903159575e-05,8.057781413241376e-05,1,debt_change
+xgb_pairwise,2,28,-5.643553402680383e-06,-9.946263293840793e-06,-8.776624595346503e-05,9.656199459150609e-05,8,policy_change|debt_change
+xgb_pairwise,3,56,2.24045874294748e-06,-9.946263293840793e-06,-8.776624595346503e-05,9.746743297433754e-05,22,policy|policy_change|debt_change
+xgb_pairwise,4,70,1.1868383284509143e-05,1.362176631723915e-05,-7.655673564022364e-05,9.746743297433754e-05,37,policy|policy_change|debt_change|rate_change
+xgb_pairwise,5,56,2.1197446602488078e-05,3.101546784230274e-05,-6.861132539013282e-05,7.894919704526299e-05,39,policy|policy_change|debt_change|rate_change|policy_change_x_debt
+xgb_pairwise,6,28,2.754876031228789e-05,3.6838391768264086e-05,-4.170584269746317e-05,6.489566092964987e-05,23,debt|policy_x_debt|debt_change|rate_change|policy_change_x_debt|rate_change_x_debt
+xgb_pairwise,7,8,2.8332761832407677e-05,2.985464141587577e-05,-2.3879996648263833e-05,5.8841154070159694e-05,7,debt|policy|policy_change|policy_x_debt|debt_change|rate_change|rate_change_x_debt
+xgb_pairwise,8,1,2.437471642577676e-05,2.437471642577676e-05,2.437471642577676e-05,2.437471642577676e-05,1,debt|policy|policy_change|policy_x_debt|debt_change|rate_change|policy_change_x_debt|rate_change_x_debt
