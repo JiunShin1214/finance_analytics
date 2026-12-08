@@ -114,9 +114,9 @@ src/h2/
   experiments/                           # 기존 검증 및 함수 의존성 보존
 archive/h2/experiments/                  # 종료된 실험 14개 보관
 archive/h2/maintenance/                  # 일회성 정리 스크립트 보관
-test_h2_blend.py
-test_h2_regime.py
-test_h2_specialist.py
+tests/test_h2_blend.py
+tests/test_h2_regime.py
+tests/test_h2_specialist.py
 ```
 
 전문 모델은 독립적인 새 학습 알고리즘이 아니라 `evaluate_h2_training_period_and_features.fit_predict()`를 재사용하는 어댑터이다. 기존 `prepare_inputs`, conditional/exante/independent 실험 등에서 사용하는 함수와 검증 해시를 유지해야 한다. `src/h2/experiments` 전체를 이동하면 재현성이 깨질 수 있다. Archive 실험을 재현할 경우 해당 진입점을 원래 경로로 복원한 별도 작업 사본을 사용한다.
@@ -131,7 +131,7 @@ PowerShell, 프로젝트 루트에서 기존 환경 사용. 재현 검사 전에
 
 ```powershell
 python -m compileall -q src/h2 src/features/h2.py
-python -m unittest -v test_h2_specialist test_h2_regime test_h2_blend
+python -m unittest discover -s tests -p "test_h2*.py" -v
 python -m src.h2.evaluation.reproduce_specialist --check-only
 ```
 
