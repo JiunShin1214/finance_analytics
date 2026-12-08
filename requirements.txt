@@ -9,6 +9,9 @@ pandas==3.1.0
 numpy==2.5.4
 scipy==1.18.1
 
+# H2 팀원 실험 재채점의 HAC·다중검정(src/h2, team_h2 단계, 2026-12-08 추가)
+statsmodels==0.15.0
+
 # PCA 독립 검산 및 예측모형 기반 라이브러리
 scikit-learn==1.9.1
 

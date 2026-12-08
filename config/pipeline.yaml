@@ -97,19 +97,19 @@ steps:
   what: "13 분석: 성과·금리 국면·크기·포트폴리오·요인·학습 없는 점수·SHAP 그림, 부트스트랩·거래비용, 보고서 그림 9개(분석 폴더의 report_figures)"
   minutes: 25
   commands: ["src.evaluation.final_analysis {validation} {predict} {out}", "src.evaluation.final_robustness light {validation} {predict} {out}", "src.evaluation.report_figures {validation} {predict} {out}"]
-  requires: ["{validation}", "{predict}", data/final/base_features.parquet]
+  requires: ["{validation}", "{predict}", data/final/base_features.parquet, data/interim/panel.parquet, data/interim/eligibility.parquet, data/processed/h1_components.parquet, data/processed/base_features.parquet, data/processed/h2.parquet, data/processed/h4_epu_current.parquet, data/processed/mom.parquet, data/processed/h1.parquet, data/processed/h3.parquet]
   uses_test: true
 - name: robustness
   what: "14 강건성: 의심 입력(배당·회계·EPU)을 빼고 16 Fold 다시 학습"
   minutes: 60
   commands: ["src.evaluation.final_robustness drop {validation} {out}"]
-  requires: ["{validation}"]
+  requires: ["{validation}", data/interim/panel.parquet, data/interim/eligibility.parquet, data/processed/h1_components.parquet, data/processed/base_features.parquet, data/processed/h2.parquet, data/processed/h4_epu_current.parquet]
   uses_test: false
 - name: leak_checks
   what: "15 누수 점검: 재무 시작일(8분), 학습·검증·테스트 분리(25분), 정답 섞기·한 달 늦추기(57분)"
   minutes: 90
   commands: ["src.evaluation.final_leak_check annual {out}", "src.evaluation.final_leak_check procedure {out} {validation}", "src.evaluation.final_leak_check labels {out}"]
-  requires: ["{validation}", data/final/base_features.parquet, models/final/xgb_pairwise__base_h1_h3_h4.ubj]
+  requires: ["{validation}", data/final/base_features.parquet, models/final/xgb_pairwise__base_h1_h3_h4.ubj, data/interim/panel.parquet, data/interim/eligibility.parquet, data/processed/h1_components.parquet, data/processed/base_features.parquet, data/processed/h2.parquet, data/processed/h4_epu_current.parquet, data/processed/h3.parquet]
   uses_test: true
 - name: leak_truncation
   what: "16 이후 자료 차단: 기준월 뒤의 자료를 지우고 표를 다시 만들어 값이 같은지(3개 기준월)"

@@ -40,6 +40,9 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset selection --run rerun --device cpu --execute
 # 고른 단계만
 .\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --steps models,inputs --run rerun --device cpu --execute
+# 묶음에서 한 단계 빼기 / 오래 걸리는 단계를 빼고 전부
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset predict --skip manifest --execute
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --all --skip models,inputs,tuning,leak_truncation --execute
 # 테스트
 .\.venv\Scripts\python.exe -B -X utf8 -m unittest discover -s tests -p 'test_*.py'
 ```
@@ -55,7 +58,10 @@ py -3.12 -m venv .venv
   쓰는지가 적혀 있다.
 - 모델 선정까지의 단계는 2021년까지의 표만 쓴다. 최종 설정은 `config/experiment.yaml`의 `FINAL_MODEL`에 고정하고, `select` 단계가
   튜닝 결과와 같은지 확인한다.
+- 옵션의 뜻(`--preset`·`--steps`·`--all`은 고르기, `--skip`은 빼기, `--execute`가 없으면 확인만)과 단계 이름 표는 실행 가이드 3-0절에 있다.
+  `src/pipeline.py`는 1단계가 학습용 표를 만들 때 부르는 하위 명령이라 따로 실행하지 않는다.
 - 필요한 입력이 없는 단계는 이유를 적고 건너뛴다. 실패하면 멈추고 로그 위치를 알려 준다. 기록은 `outputs/pipeline/<시각>/`.
+- 팀원 실험 결과(`outputs/model_results/h2`, `h4`, `mlp`, `catboost`, `ebm`)는 저장소에 있고, `team_*` 단계가 학습 없이 다시 채점해 형식을 확인한다.
 - `data/`와 `models/`는 Git에 없다. 원자료, 공시 표 2개(`data/interim/dart_filings.parquet`, `dart_equity_facts.parquet`),
   팀원이 만든 H2·H4 학습용 표(`data/processed/h2.parquet`, `h4_epu_current.parquet`)는 팀 공유 드라이브의 `data` 폴더에 함께 있다
   (파이프라인이 다시 만들지 않음, 가이드 2-1·5절). 모델 파일(`models/final/`)도 따로 받아 같은 위치에 둔다.
@@ -256,11 +262,13 @@ MLP 공통 설정은 ReLU, Adam, 학습률 `0.001`, 배치 `256`, 최대 반복 
 ├── requirements.txt
 ├── config/
 │   ├── __init__.py
-│   └── experiment.yaml
+│   ├── experiment.yaml      # 경로·기간·피처·최종 모델 설정
+│   └── pipeline.yaml        # 전체 실행의 단계 목록·순서·예상 시간
 ├── src/
 │   ├── contracts.py
 │   ├── data_io.py
-│   ├── pipeline.py
+│   ├── run_pipeline.py      # 전체 실행(0절)
+│   ├── pipeline.py          # 학습용 표·초기 H1·H3 분석의 단계별 명령(run_pipeline이 부름)
 │   ├── preprocessing/       # 패널·자기자본(DART 수집·추출, DataGuide 추출, 공개일 연결, as-of)
 │   ├── features/            # H1·H2·H3·H4 특징
 │   ├── models/              # OLS·Ridge·MLP와 공통 인터페이스
@@ -319,27 +327,12 @@ $cfg = 'config/experiment.yaml'
 
 ### 단계별 실행
 
-초기에 계획한 명령 형식이다. 최종 실행은 0절을 따른다. `ingest`·`features`와 H1·H3 분석 단계는 동작하고, `validate`는 구현하지 않았으며 `final-test`는 차단되어 있다.
+실행은 0절의 `python -m src.run_pipeline` 하나다. 옵션 뜻과 단계 이름은 실행 가이드 3-0절에 있다.
 
-```powershell
-& $runPython -m src.pipeline --config $cfg --stage ingest
-& $runPython -m src.pipeline --config $cfg --stage collect
-& $runPython -m src.pipeline --config $cfg --stage features
-& $runPython -m src.pipeline --config $cfg --stage validate
-& $runPython -m src.pipeline --config $cfg --stage final-test
-```
-
-다섯 명령은 모두 `src/pipeline.py`를 진입점으로 사용하며 `--stage` 값으로 단계를 선택하는 구조다. 각 단계는 앞 단계 검사를 통과한 산출물을 입력으로 받는다.
-
-| 단계 | 대응 함수 | 처리 내용 | 예상 산출물 |
-| --- | --- | --- | --- |
-| `ingest` | `plan_ingest()` | 기본자료 적재·정제 | `data/interim/panel.parquet` |
-| `collect` | `plan_collect()` | 외부 수집·정제·공개시점 결합 | 원문·문서 목록·공통 CSV, `data/interim/asof.parquet` |
-| `features` | `plan_features()` | 특징·차월 목표값·기간 분할 | `data/processed/features.parquet`, `data/processed/samples.parquet` |
-| `validate` | `plan_validate()` | Train 내부 검증·설정 선택 | `outputs/validation/predictions.csv`, `outputs/validation/monthly_ic.csv` |
-| `final-test` | `final_test()` | Train 전체 재학습·최종평가 | `models/`의 모형·변환기, `outputs/final_test/`의 예측·월별 IC·요약표 |
-
-`final-test`는 최종평가 전용이다. Train 내부에서 모든 규칙을 확정하고 2001\~2021년 전체 학습행으로 모형과 추가 학습형 변환기를 다시 적합한 뒤, Test를 평가한다. 현재 진입점은 접근 차단 상태다.
+`src/pipeline.py`(`--stage <단계>`)는 학습용 표를 만드는 하위 명령(`ingest`, `features`, `base-features`)과 초기 H1·H3 분석 단계
+(`h1-test`~`h3-overlap`)를 담는다. 1단계 `dev_tables`가 앞의 세 개를 부르고, 최종 표 단계(`src.final_build`)가 같은 함수로 2000년부터
+자료 끝까지의 표를 만든다. 처음 계획의 `validate`(내부 검증)와 `final-test`(최종평가)는 이 진입점에서 구현하지 않았고(`validate`는 빈 단계,
+`final-test`는 막혀 있음), 그 일은 `run_pipeline`의 `validation`(16 Fold 검증)과 `final_tables`·`train`·`predict`(최종 표·학습·예측)가 한다.
 
 수집기와 분석기는 분리한다. 수집기는 원문·출처·공개시점·수집 상태를 보존하고, 분석기는 저장된 원문·추출문·정리자료를 사용한다. 재실행 시 기존 원문을 재사용하고 실패·재수집 범위만 구분하여 중복 수집을 방지한다.
 
@@ -375,13 +368,9 @@ $cfg = 'config/experiment.yaml'
 - 붙여넣기 보고서는 실행 시 `outputs/h1_report.md`로 생성한다. 출력 폴더와 이전 보고서는 미리 준비하지 않아도 된다.
 - 데이터는 Git에서 제외된다. 팀원에게 필요한 `data/` 입력을 별도로 전달한다. 최종평가 승인 전에는 2022\~2025 봉인 자료를 사용하지 않는다.
 
-다른 컴퓨터에서는 Python 3.12 환경에서 `requirements.txt`를 설치하고, 같은 `data/`를 프로젝트 루트에 둔다. 분석에는 다음 명령을 사용한다. 각 명령은 필요한 출력 폴더를 생성한다.
-
-```powershell
-python -m src.pipeline --stage ingest --execute
-python -m src.pipeline --stage features --execute
-python -m src.pipeline --stage h1-mean-tests --execute
-```
+다른 컴퓨터에서는 Python 3.12 환경에서 `requirements.txt`를 설치하고, 같은 `data/`를 프로젝트 루트에 둔 뒤 0절의 명령으로 실행한다.
+학습용 표만 다시 만들려면 `python -m src.run_pipeline --steps dev_tables --execute`. 초기 H1 분석 하나만 돌리려면
+`python -m src.pipeline --stage h1-mean-tests --execute`처럼 단계 이름을 준다. 각 명령은 필요한 출력 폴더를 생성한다.
 
 `h1-mean-tests`는 공통 특징에서 고정된 10개 지수와 월별 순위 상관을 계산해 검정한다. 이전 PCA·검정 실행 폴더가 필요하지 않다. 공시 선택만 확인하려면 `python -m src.preprocessing.dart_extract`를 사용한다. 자기자본 전체를 재생성하는 명령(`equity_dating`, `equity_asof`)은 DataGuide 원본 등 해당 원천 입력도 사용하며 별도로 실행한다.
 
@@ -392,7 +381,7 @@ python -m src.pipeline --stage h1-mean-tests --execute
 1. **테스트 자료 금지**: 2022\~2025년 자료(`data/raw/test_2022_2025__*.csv`)는 열지 않는다. 개발 파일과 같은 폴더에 있으므로 `data/`를 폴더째 읽거나 검색·복사하지 않는다.
 2. **미래 정보 금지**: 어떤 해를 예측하는 모델은 그 전 해까지의 자료로만 학습하고 하이퍼파라미터를 고른다. 다음 달 수익률은 행을 당기지(`shift`) 말고 달력 기준 다음 달로 붙인다.
 3. **채점 통일**: 목표월 2006-01\~2021-12의 192개월, 매달 다음 달 수익률이 있는 전 종목(133,876행). 특징이 비어도 행을 지우지 말고 채워서(예: 0) 예측한다. 점수는 매달 예측과 실제 수익률의 Spearman 순위 상관(IC) → 192개월 평균 IC, ICIR(평균 ÷ 표준편차). 채점 행과 순서는 `model_test.validation_rows`, 월별 IC는 `model_test.monthly_ic`로 얻을 수 있다.
-4. **결과 저장**: 결과 표(csv)를 `outputs/model_results/<이름>/` **바로 아래**에 둔다(`<이름>`은 영문). `outputs/`의 다른 위치나 더 깊은 폴더의 csv는 Git에 올라가지 않는다. 칸: 모델, 하이퍼파라미터, 조건(바꾼 것), 개월 수, 평균 IC, ICIR. 예측값처럼 큰 파일은 올리지 않는다.
+4. **결과 저장**: 결과 표(csv)를 `outputs/model_results/<이름>/` **바로 아래**에 둔다(`<이름>`은 영문). `outputs/`의 다른 위치나 더 깊은 폴더의 csv는 Git에 올라가지 않는다. 칸: 모델, 하이퍼파라미터, 조건(바꾼 것), 개월 수, 평균 IC, ICIR. 예측값(`predictions.parquet`)은 아래 「파이프라인에 팀원 실험 넣기」의 칸 이름 폴더에만 둔다.
 
 공유 방법
 - 코드·노트북·결과는 Git, 입력 `data/`만 Drive(내려받아 저장소 `data/`에 그대로 둔다).
@@ -404,6 +393,8 @@ python -m src.pipeline --stage h1-mean-tests --execute
 ### 파이프라인에 팀원 실험 넣기
 
 칸은 `config/pipeline.yaml`의 `team` 아래 5개다: `h2`, `h4`, `mlp`, `catboost`, `ebm`. 다른 실험이면 같은 모양으로 한 줄을 더한다.
+2026-12-08 현재 다섯 칸 모두 명령이 채워져 있고 결과도 저장소에 있다. 각 단계는 학습하지 않고 저장된 예측을 다시 채점해 아래 조건을 확인한다
+(결과 파일이 없으면 h4·mlp·catboost·ebm은 처음부터 학습한다).
 
 1. 코드를 `src/team/<이름>/`에 두고 `python -m src.team.<이름>.<모듈> ...` 한 줄로 실행되게 한다. 2022년 이후 자료는 읽지 않고, 모델·설정은 검증(2006\~2021) IC로만 고른다.
 2. 결과를 `outputs/model_results/<칸 이름>/monthly_ic.csv`에 저장한다(예: `outputs/model_results/mlp/monthly_ic.csv`). 사람 이름 폴더가 아니라 칸 이름 폴더여야 파이프라인이 읽는다. 열은 `target_month, model, input_set, n, ic`다. 통과 조건은 다섯 가지다.

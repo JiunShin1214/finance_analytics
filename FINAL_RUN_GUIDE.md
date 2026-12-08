@@ -10,7 +10,8 @@
 
 ## 2. 환경
 
-- Python 3.12.10, 패키지는 `requirements.txt`(버전 고정).
+- Python 3.12.10, 패키지는 `requirements.txt`(버전 고정). 팀원 실험용 패키지(torch·catboost·interpret-core는 MLP·CatBoost·EBM을
+  처음부터 학습할 때, statsmodels는 H2 실험 재채점에)도 함께 설치된다.
 - Windows PowerShell 기준 명령. 프로젝트 루트에서 실행한다. Linux·Colab 터미널·GPU 서버에서는 2-2를 본다.
 
 ```powershell
@@ -46,26 +47,75 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt    
 
 ## 3. 실행
 
+실행 명령은 `python -m src.run_pipeline` 하나다. 단계 목록·순서·예상 시간은 `config/pipeline.yaml`에 있고, 이 명령이 단계마다 필요한
+하위 명령을 차례로 부른다. `src/pipeline.py`는 그 하위 명령 가운데 하나(1단계 `dev_tables`가 학습용 표를 만들 때 부름)라 따로 실행하지 않는다.
+
+### 3-0. 명령 읽는 법
+
+| 붙이는 것 | 뜻 |
+|---|---|
+| (아무것도 붙이지 않음) | 단계 목록, 예상 시간, 지금 실행할 수 있는지만 보여 준다. 아무것도 실행하지 않는다 |
+| `--preset <묶음>` | 정해 둔 묶음을 실행한다. `predict` = final_tables·predict·manifest·summary, `reproduce` = predict 묶음에 train을 더함, `selection` = models·inputs·tuning·contribution·select |
+| `--steps a,b` | 적은 단계만 실행한다. 이름은 아래 표의 영어 이름을 쉼표로 띄어쓰기 없이 잇는다 |
+| `--all` | 모든 단계를 순서대로 실행한다 |
+| `--skip a,b` | 위 셋으로 고른 단계 가운데 뺄 단계. `--preset`·`--steps`·`--all` 어디에나 붙는다 |
+| `--execute` | 실제로 실행한다. 없으면 고른 단계와 실행할 수 있는지만 보여 준다 |
+| `--device cuda` 또는 `cpu` | XGBoost 학습 장치(기본 `cuda`). 저장된 모델로 하는 예측은 장치와 관계없이 같다(3-2) |
+| `--run <이름>` | 모델 선정 결과를 두는 이름(기본 `final`, `outputs/tuning/<이름>/`). 선정을 다시 돌릴 때 새 이름을 준다 |
+
+- `--preset`, `--steps`, `--all` 가운데 하나만 쓴다. 고른 단계는 아래 표의 순서대로 돈다.
+- 필요한 입력이 없는 단계는 이유를 적고 건너뛴다. 실패한 단계가 있으면 그 자리에서 멈추고 로그 위치를 알려 준다. 건너뛴 필수 단계가
+  있거나 실패하면 종료 코드가 1이다.
+- 기록: `outputs/pipeline/<시각>/`(어떤 코드로 실행했는지 코드 해시, 단계별 로그). 요약은 `outputs/final/run_summary.json`.
+
+| 순서 | 이름 | 하는 일 | 예상 시간(CPU) | 2022년 이후 자료 |
+|---|---|---|---|---|
+| 1 | `dev_tables` | 학습용 표(2000~2021): 패널·적격성·자기자본 시점·H1·H3·기본 피처 | 35분 | |
+| 2 | `hypothesis` | 가설 4개의 월별 IC·회귀 검정 | 2분 | |
+| 3 | `models` | baseline·모델 비교(선형 → 트리 회귀 → 순위 모델, 16 Fold) | 80분 | |
+| 4 | `inputs` | 입력 선택(순위 모델 3개 × 입력 5개) | 138분 | |
+| 5 | `tuning` | 학습률·트리 수 → L2·잎·추출 → 시드 5개 | 531분 | |
+| 6 | `contribution` | 가설별 기여와 학습 창 비교 | 90분 | |
+| 7 | `select` | 튜닝에서 고른 설정이 고정한 최종 모델(`config/experiment.yaml`의 `FINAL_MODEL`)과 같은지 확인 | 1분 | |
+| 8 | `missing_fill` | 결측 채움 방법 4가지 비교 | 75분 | |
+| 9 | `validation` | 16 Fold 검증 예측·SHAP | 48분 | |
+| 10 | `final_tables` | 최종 표: 2000년부터 자료 끝까지 10개 | 20분 | 씀 |
+| 11 | `train` | 최종 학습. 저장된 모델이 있으면 비교만 하고 덮어쓰지 않음 | 8분 | |
+| 12 | `predict` | 저장된 모델로 2022년 이후 예측 | 3분 | 씀 |
+| 13 | `analysis` | 성과 분석, 부트스트랩·거래비용, 보고서 그림 9개 | 25분 | 씀 |
+| 14 | `robustness` | 의심 입력(배당·회계·EPU)을 빼고 다시 학습 | 60분 | |
+| 15 | `leak_checks` | 누수 점검: 재무 시작일, 학습·검증·테스트 분리, 정답 섞기·한 달 늦추기 | 90분 | 씀 |
+| 16 | `leak_truncation` | 기준월 뒤 자료를 지우고 표를 다시 만들어 값이 같은지(3개 기준월) | 115분 | 씀 |
+| 17 | `manifest` | 자료 목록 `data_manifest.csv` | 1분 | 씀 |
+| | `team_h2`, `team_h4`, `team_mlp`, `team_catboost`, `team_ebm` | 팀원 실험: 저장된 결과를 다시 채점해 맞는지 확인 | | |
+| 18 | `summary` | 실행 요약 `outputs/final/run_summary.json` | 1분 | 씀 |
+
+모델을 고르는 단계(1~9)는 2021년까지의 표만 쓴다.
+
+**자주 쓰는 명령**
+
 ```powershell
-# 단계 목록, 예상 시간, 실행할 수 있는지 보기(아무것도 실행하지 않음)
+# 단계 목록·예상 시간·실행할 수 있는지만 보기
 .\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline
-# 저장된 모델로 예측: 원자료 → 최종 표 → 예측 → 실행 요약. 약 25분
+# 저장된 모델로 예측(제출 결과 재현): 원자료 → 최종 표 → 예측 → 자료 목록 → 실행 요약. 약 25분
 .\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset predict --execute
-# 다시 학습해 저장된 모델과 비교하고 예측. 약 35분(CPU). 기본은 GPU, --device cpu를 붙이면 CPU
+# 다시 학습해 저장된 모델과 비교하고 예측. 약 35분(CPU). GPU가 없으면 --device cpu를 붙인다
 .\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset reproduce --execute
-# 모델을 고르는 과정(모델 비교와 튜닝). 보고서의 선정 표는 CPU로 만들었으므로 CPU로, 새 실행 이름으로 돌린다. 약 14시간
+# 모델을 고르는 과정. 보고서의 선정 표는 CPU로 만들었으므로 CPU로, 새 이름으로 돌린다. 약 14시간
 .\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset selection --run rerun --device cpu --execute
-# 고른 단계만 / 모델 선정과 오래 걸리는 단계를 빼고 전부
-.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --steps models,inputs --run rerun --device cpu --execute
+# 고른 단계만: 분석과 실행 요약
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --steps analysis,summary --execute
+# 묶음에서 한 단계 빼기: 예측 묶음에서 자료 목록을 빼고
+.\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset predict --skip manifest --execute
+# 오래 걸리는 모델 선정 단계와 이후 자료 차단을 빼고 전부
 .\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --all --skip models,inputs,tuning,leak_truncation --execute
 ```
 
-- 단계·순서·예상 시간은 `config/pipeline.yaml`에 있다. 모델을 고르는 단계(1~9)는 2021년까지의 표만 쓴다.
 - 제출 모델(GPU)을 다시 학습하는 것은 `--preset reproduce`(기본 cuda)이고, 모델 선정 표(CPU)를 다시 만드는 것은 `--preset selection --run <새 이름> --device cpu`다.
   저장된 선정 결과(`outputs/tuning/final`)와 다른 장치로 같은 이름의 models·inputs·tuning을 실행하면 덮어쓰기 전에 멈춘다.
-- 필요한 입력이 없는 단계는 이유를 적고 건너뛴다. 건너뛴 필수 단계가 있거나 실패하면 종료 코드가 1이고, 실패하면 멈춘다. 팀원 실험은 입력이
-  없어도 전체 결과에 영향을 주지 않는다.
-- 기록: `outputs/pipeline/<시각>/`(어떤 코드로 실행했는지 코드 해시, 단계별 로그). 요약은 `outputs/final/run_summary.json`.
+- 팀원 실험(`team_*`)은 최종 모델·예측에 영향을 주지 않는다. 팀원 결과(`outputs/model_results/<이름>/`)가 저장소에 들어 있어
+  학습하지 않고 저장된 예측을 지금 학습용 표로 다시 채점해 맞는지 본다. 결과 파일이 하나라도 없으면 처음부터 학습하는데, 이때 쓰는
+  torch·catboost·interpret도 `requirements.txt`에 들어 있다. 팀원 실험만 돌리려면 `--steps team_h2,team_h4,team_mlp,team_catboost,team_ebm,summary`.
 
 ### 3-1. 최종 표와 예측
 
@@ -218,6 +268,8 @@ $env:OPENDART_API_KEY = '<발급받은 키>'
   값의 2021년까지 부분이 이 표와 같은지 확인하고, 다르면 멈춘다.
 - 보고서 그림 9개를 그리는 코드(`src/evaluation/report_figures.py`). 분석 단계(`analysis`)가 저장된 검증·예측 결과로
   `outputs/analysis/final/report_figures/`에 다시 그린다. 그림 번호와 파일 이름의 대응은 그 파일 첫 부분에 있다.
+- 팀원 실험 결과(`outputs/model_results/h2`, `h4`, `mlp`, `catboost`, `ebm`). 저장소에 들어 있고, `team_*` 단계가 학습 없이
+  저장된 예측을 다시 채점해 월별 IC가 같은지와 형식(192개월, 공통 채점 표본의 달별 종목 수)을 확인한다.
 - 고정된 모델 파일과 기록(`models/final/`의 `.ubj`, `.json`, GPU로 학습). 최종 모델은 `xgb_pairwise__base_h1_h3_h4`.
   같은 설정을 CPU로 학습한 비교용 모델은 `models/final_cpu/`.
 
