@@ -227,3 +227,52 @@ python -m src.run_pipeline --steps hypothesis --run h2_debt_check --device cpu -
 ```
 
 실제 데이터 기반 통합 실행, 기존 검정 결과와의 동일성 검사, 파이프라인 관련 단위 테스트 14개를 통과하였다. 최종 모형 및 테스트 예측은 변경하지 않았다.
+
+## 10. 팀 공통 파이프라인 통합
+
+H2의 추가 실험 결과를 팀 공통 파이프라인에서 검증할 수 있도록 `src/h2/evaluation/team_replay.py`를 추가하였다. 기존 H2 실험 코드 및 최종 제출 모형은 변경하지 않았다.
+
+### 실행 방법
+
+```powershell
+python -m src.run_pipeline --steps team_h2 --device cpu --execute
+```
+
+공유된 개발기간 입력 자료와 보존된 실험 결과를 사용하여 종목·목표월 키, 월별 IC, 적격성 기준 및 결과 파일의 해시를 검증한다.
+
+### 최초 결과 생성
+
+기존 역사적 예측 파일을 보유한 환경에서만 다음 명령을 사용한다.
+
+```powershell
+python -m src.h2.evaluation.team_replay --build
+python -m src.h2.evaluation.team_replay --build --execute
+```
+
+이미 공유 결과가 생성된 환경에서는 `--build`를 다시 실행할 필요가 없다.
+
+### 공통 결과 파일
+
+| 파일 | 내용 |
+|---|---|
+| monthly_ic.csv | 9개 모형·입력 구성의 월별 IC 1,728행 |
+| predictions.parquet | 종목별 예측값 1,204,884행 |
+| summary.csv | 평균 IC 및 ICIR |
+| appendix_f_subsets.csv | 255개 변수 조합의 성능 및 통계검정 |
+| appendix_f_feature_count.csv | 변수 개수별 전체 및 최고 성능 |
+| replay_manifest.csv | 공유 결과 파일의 SHA-256 검증 기록 |
+| replay_reference/result.zip | 기존 Ex-ante 실험 참조 자료 |
+
+### 검증 결과
+
+2026년 12월 8일 CPU 환경에서 공통 평가 표본 133,876행, 192개월 및 9개 모형·입력 구성의 종목별 예측값 재검증을 완료하였다.
+
+기존 255개 조합의 월별 IC 48,960행과 학습 기록 1,530행을 확인하였으며, HAC 검정 결과 보정 전 유의한 조합은 12개, Holm 및 Benjamini–Hochberg 보정 이후 유의한 조합은 0개였다.
+
+관련 단위 테스트 8개 및 `team_h2` 파이프라인 실행을 통과하였다.
+
+### 검증 범위 및 한계
+
+이번 통합은 저장된 예측값의 재채점과 보존된 월별 IC 및 통계량의 검증을 목적으로 한다. 독립 모형 학습, 가중치 민감도 실험, PIT 마스킹 학습 및 전체 255개 조합의 재학습은 수행하지 않는다.
+
+완전한 역사적 학습 재현과 Point-in-Time 자료 인증은 별도의 검증 범위로 구분한다. 최종 테스트 자료와 최종 제출 모형 및 예측값은 변경하지 않았다.

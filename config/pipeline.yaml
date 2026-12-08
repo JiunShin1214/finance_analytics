@@ -132,7 +132,23 @@ steps:
 
 # 팀원 실험: 팀원이 commands와 requires를 채운다(README 12절). 비어 있으면 건너뛴다. 결과는 outputs/model_results/<이름>/monthly_ic.csv
 team:
-  h2: {commands: [], requires: []}
+  h2:
+    commands: ["src.h2.evaluation.team_replay --execute"]
+    requires:
+      - data/interim/panel.parquet
+      - data/interim/eligibility.parquet
+      - data/processed/h1_components.parquet
+      - data/processed/base_features.parquet
+      - data/processed/h2.parquet
+      - data/processed/h4_epu_current.parquet
+      - outputs/model_results/h2/feature_count_all_v2/result.zip
+      - outputs/model_results/h2/replay_reference/result.zip
+      - outputs/model_results/h2/predictions.parquet
+      - outputs/model_results/h2/monthly_ic.csv
+      - outputs/model_results/h2/summary.csv
+      - outputs/model_results/h2/appendix_f_subsets.csv
+      - outputs/model_results/h2/appendix_f_feature_count.csv
+      - outputs/model_results/h2/replay_manifest.csv
   h4: {commands: ["src.team.dan.pipeline --model h4 --execute"], requires: [data/interim/panel.parquet, data/interim/eligibility.parquet, data/processed/h1_components.parquet, data/processed/base_features.parquet, data/processed/h2.parquet, data/processed/h4_epu_current.parquet]}
   mlp: {commands: ["src.team.dan.pipeline --model mlp --execute"], requires: [data/interim/panel.parquet, data/interim/eligibility.parquet, data/processed/h1_components.parquet, data/processed/base_features.parquet, data/processed/h2.parquet, data/processed/h4_epu_current.parquet]}
   catboost: {commands: ["src.team.dan.pipeline --model catboost --execute"], requires: [data/interim/panel.parquet, data/interim/eligibility.parquet, data/processed/h1_components.parquet, data/processed/base_features.parquet, data/processed/h2.parquet, data/processed/h4_epu_current.parquet]}
