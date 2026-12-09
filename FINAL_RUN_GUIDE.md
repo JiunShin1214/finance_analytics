@@ -24,8 +24,9 @@ python -m venv .venv
 - 팀 공유 드라이브의 `data` 폴더(https://drive.google.com/drive/folders/1V85u5knSaYdM0NyOQS4diZodeZn4PTCK)를 내려받아 프로젝트 폴더 안
   `data/`로 둔다. 로그인하지 않아도 열린다. 여러 zip으로 나뉘어 받아지면 같은 폴더에 푼다. 원자료(`raw/`), 공시 표, 학습용 표
   (`interim/`, `processed/`), 최종 표(`final/`)가 모두 들어 있다(5절).
-- `models/final/`(제출 모델, GPU로 학습), `models/final_cpu/`(같은 설정을 CPU로 학습한 비교용 모델), `outputs/tuning/`(모델을 고른 기록)도
-  같은 위치에 둔다. `models/`가 없으면 예측 전에 학습부터 하게 되어 제출본과 다른 모델이 된다(3-2).
+- `models/final/`(제출 모델, GPU로 학습), `models/final_cpu/`(같은 설정을 CPU로 학습한 비교용 모델), `outputs/tuning/`(모델을 고른 기록),
+  `outputs/model_results/jiun/`(16 Fold 검증 결과. 분석·강건성·누수 점검 단계가 읽음)도 같은 위치에 둔다. `models/`가 없으면 예측 전에
+  학습부터 하게 되어 제출본과 다른 모델이 된다(3-2).
 - `data` 폴더 자체를 링크로 두어도 되지만, 안의 파일을 하나씩 다른 곳으로 링크하면 읽기를 거부한다.
 - 한글 이름 파일이 있어 Windows 탐색기로 압축해 Linux에서 풀면 이름이 깨질 수 있다. 드라이브에서 받거나 파이썬으로 압축한 파일을 쓴다.
 
