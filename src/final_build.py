@@ -266,7 +266,7 @@ def main(argv=None) -> int:
     started = datetime.now()
     stamp = started.strftime("%Y%m%dT%H%M%S")
     period = periods.resolve(config, root, final=True)
-    record = {"started": started.isoformat(timespec="seconds"), "command": " ".join(sys.argv), "execute": a.execute,
+    record = {"started": started.isoformat(timespec="seconds"), "command": " ".join(["python -m src.final_build", *sys.argv[1:]]), "execute": a.execute,
               "data_end": period.end, "last_base_month": period.last_base_month}
     if not a.compare_only:
         preflight(root, config, period)

@@ -1,4 +1,7 @@
-"""H2 debt hypothesis test; supports the team pipeline and preserves original results."""
+"""H2 debt hypothesis test; supports the team pipeline and preserves original results.
+
+저장된 결과가 이미 있으면(2026-12-10) 다시 계산해 같은지만 확인하고 파일은 그대로 둔다. 다르면 다른 곳을 출력하고 멈춘다.
+일부 파일만 있으면 계산 전에 멈춘다."""
 from __future__ import annotations
 import argparse
 import hashlib
@@ -20,6 +23,45 @@ def holm(res):
         res[n]['p_holm'] = running
 
 
+RESULT_FILES = ('original_tests.json', 'debt_tests.json', 'audit.json', 'h2_monthly_test.csv', 'table2.csv')
+RTOL, ATOL = 1e-9, 1e-12   # 다른 컴퓨터에서 계산하면 생기는 소수점 끝자리 차이는 같은 값으로 본다(최종 표 과거 값 확인과 같은 기준)
+
+
+def plain(x):
+    """저장할 때와 같은 변환(json, default=float)을 거친 값."""
+    return json.loads(json.dumps(x, ensure_ascii=False, default=float, allow_nan=False))
+
+
+def differences(saved, now, path=''):
+    """저장된 결과와 새로 계산한 결과(dict·list·수·글자)에서 다른 곳의 목록. 수는 RTOL·ATOL 안이면 같다."""
+    if isinstance(saved, dict) and isinstance(now, dict):
+        out = [f'{path}/{k}: 한쪽에만 있음' for k in sorted(set(saved) ^ set(now))]
+        return out + [d for k in sorted(set(saved) & set(now)) for d in differences(saved[k], now[k], f'{path}/{k}')]
+    if isinstance(saved, list) and isinstance(now, list):
+        if len(saved) != len(now):
+            return [f'{path}: 길이 {len(saved)} -> {len(now)}']
+        return [d for i, (x, y) in enumerate(zip(saved, now)) for d in differences(x, y, f'{path}[{i}]')]
+    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    if number(saved) and number(now):
+        return [] if np.isclose(saved, now, rtol=RTOL, atol=ATOL) else [f'{path}: {saved} -> {now}']
+    return [] if saved == now else [f'{path}: {saved!r} -> {now!r}']
+
+
+def compare_saved(official, out, old, new, audit, j) -> list[str]:
+    """저장된 결과 파일과 이번 계산을 비교한다. audit의 입력 해시는 설정 파일만 바뀌어도 달라지므로 월 수·빠진 달만 본다."""
+    read = lambda f: json.loads(f.read_text(encoding='utf-8'))
+    diffs = differences(read(official), plain(new), official.name) if official is not None else []
+    diffs += differences(read(out / 'original_tests.json'), plain(old), 'original_tests')
+    diffs += differences(read(out / 'debt_tests.json'), plain(new), 'debt_tests')
+    keep = ('valid_months', 'missing_months_between_endpoints')
+    diffs += differences({k: read(out / 'audit.json').get(k) for k in keep}, {k: plain(audit)[k] for k in keep}, 'audit')
+    prev = pd.read_csv(out / 'h2_monthly_test.csv', index_col='base_month')
+    if (list(prev.index.astype(str)) != list(j.index.astype(str)) or list(prev.columns) != list(j.columns)
+            or not np.allclose(prev.to_numpy(float), j.to_numpy(float), rtol=RTOL, atol=ATOL, equal_nan=True)):
+        diffs.append('h2_monthly_test.csv: 월 또는 값이 다름')
+    return diffs
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('result_json', nargs='?', help='Official pipeline JSON output')
@@ -32,8 +74,11 @@ def main():
     official = root / a.result_json if a.result_json else None
     out = (official.parent / (official.stem + '_debt') if official else
            root / (a.out or 'outputs/model_results/h2/report_debt_test_v1'))
-    if out.exists() or (official is not None and official.exists()):
-        raise FileExistsError(f'Choose a new output path: {out}')
+    saved = ([official] if official is not None else []) + [out / n for n in RESULT_FILES]
+    present = [f.is_file() for f in saved]
+    if any(present) and not all(present):
+        raise FileExistsError(f'Incomplete saved result; preserve and inspect: {out}')
+    compare = all(present)   # 저장된 결과가 있으면 다시 계산해 같은지만 본다
     cfg = yaml.safe_load((root/'config/experiment.yaml').read_text(encoding='utf-8'))
     hp = root / (a.h2_path or cfg['PATHS']['h2'])
     pp = root / cfg['PATHS']['panel']
@@ -88,6 +133,17 @@ def main():
     gaps = sorted(set(full)-set(j.index))
     # Same observed-month HAC ordering as original team test; flag gaps explicitly.
     audit = {'primary_debt':'debt_raw (observed, eligible, nonmissing debt)','base_month_bounds':list(original.BASE_MONTHS),'valid_months':len(j),'missing_months_between_endpoints':gaps,'hac_note':'Original team HAC uses ordered observed months, not calendar gaps.','inputs_sha256':{str(f.relative_to(root)):hashlib.file_digest(f.open('rb'),'sha256').hexdigest() for f in (hp,pp,root/'config/experiment.yaml',Path(original.__file__))},'final_test_used':False}
+    if compare:
+        print('3/3 Compare with saved results (files are not changed)', flush=True)
+        diffs = compare_saved(official, out, old, new, audit, j)
+        for n in ['H1','H2','H3','H4']:
+            v=new[n]
+            print(f"{n}: est={v['est']:+.6f} t={v['t']:.4f} p={v['p']:.6g} Holm={v['p_holm']:.6g} T={v['T']} L={v['L']}")
+        if diffs:
+            print('저장된 결과와 다름:', *diffs[:30], sep='\n  ')
+            raise SystemExit(1)
+        print(f'저장된 결과와 같음: {official if official is not None else out}')
+        return
     print('3/3 Save separate report results',flush=True)
     out.mkdir(parents=True,exist_ok=False)
     for name,result in [('original_tests',old),('debt_tests',new),('audit',audit)]:

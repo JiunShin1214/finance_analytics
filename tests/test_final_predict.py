@@ -55,6 +55,22 @@ class FinalScopeTests(unittest.TestCase):
         self.assertAlmostEqual(rev['rank_corr_mean'], -1.0)
         self.assertEqual(rev['top_decile_overlap'], 0.0)
 
+    def test_submission_files_are_copied_to_the_top(self):
+        import tempfile
+        from pathlib import Path
+        from src import final_predict as fp
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d); folder = root / 'outputs/final/predict/20260101T000000'; folder.mkdir(parents=True)
+            (folder / 'predictions_self_test.csv').write_bytes(b'self')
+            (folder / 'predictions.csv').write_bytes(b'live')
+            (root / 'predictions_partial.csv').write_bytes(b'old')          # 이전 실행의 사본
+            self.assertEqual(fp.copy_to_top(folder, root), ['predictions_self_test.csv', 'predictions.csv'])
+            self.assertEqual((root / 'predictions_self_test.csv').read_bytes(), b'self')
+            self.assertEqual((root / 'predictions.csv').read_bytes(), b'live')
+            (folder / 'predictions.csv').unlink()                            # 다음 실행에는 2026년 예측이 없음
+            self.assertEqual(fp.copy_to_top(folder, root), ['predictions_self_test.csv'])
+            self.assertFalse((root / 'predictions.csv').exists())
+
     def test_reference_model_path_by_device(self):
         from pathlib import Path
         from src import final_predict as fp

@@ -60,15 +60,3 @@ class LoaderAccessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             fake = Path(directory) / "test_2022_2025__isin.csv"
             self.assert_blocked_before_open(self.config, ("warmup_2000",), root=fake)
-
-
-@unittest.skip("목표월 분할·16 Fold·학습기간 규칙은 아직 미구현")
-def test_period_guard() -> None:
-    """후속 목표월 분할·학습/평가 시간 분리의 검증 골격이다.
-
-    TODO: 2000 준비기간 fit/IC 제외, 2000-12 기준의 2001-01 목표 Train 구분.
-    2001~2005 -> 2006부터 2001~2020 -> 2021까지 16개 Fold를 검사한다.
-    외부자료 최소 5년 학습, 부족 시 보류를 검사한다.
-    wide 로더의 읽기 전 차단은 위 LoaderAccessTests에서 실제 검증한다.
-    """
-    raise NotImplementedError

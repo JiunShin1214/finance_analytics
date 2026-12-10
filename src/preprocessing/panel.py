@@ -39,15 +39,6 @@ def normalize_month(values: Sequence[str]) -> Sequence[str]:
     return result
 
 
-def distinguish_zero_vs_missing(table: DataFrame, *, status_columns: Sequence[str]) -> DataFrame:
-    """입력 표/상태열명 -> 원값 및 결측 사유가 보존된 복사 표를 반환한다.
-
-    TODO: 실제 0, 자료 부재, 수집/추출/연결 실패, 미상장 기간 분리.
-    오류: 상태 누락·모순은 기록/격리. 결측을 0/전체기간 평균으로 채우지 않음.
-    """
-    raise NotImplementedError
-
-
 def enforce_unique_stock_month(table: DataFrame, *, month_column: str) -> None:
     """표/관측월 또는 기준월 열명 -> 유일성 확인한다.
 

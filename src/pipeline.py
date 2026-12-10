@@ -1,6 +1,6 @@
-# 자료 정리부터 공시 결합, 특징 생성, 내부 검증까지 처리 순서를 연결한다.
-# YAML 설정을 읽고 각 단계를 선택하는 진입점과 최종평가 접근 차단을 제공한다.
-# 예상 산출물: panel/asof/features/samples.parquet 및 내부 검증 predictions.csv·monthly_ic.csv.
+# 자료 정리부터 특징 생성, H1·H3 분석까지 단계별 명령을 제공한다(python -m src.pipeline --stage <단계>).
+# src.run_pipeline의 학습용 표 단계(dev_tables)와 최종 표(src.final_build)가 ingest·features·base-features를 부른다.
+# 산출물: data/interim·data/processed·data/final의 표와 H1·H3 분석 결과.
 
 from __future__ import annotations
 from pathlib import Path
@@ -8,18 +8,15 @@ from typing import Sequence
 import yaml
 from src.contracts import Config
 
-# observe는 ingest 표와 collect(as-of)를 읽는 가용성 점검 단계라 그 둘 뒤, features 앞에 둔다.
+# observe는 ingest 표와 as-of 표(src.preprocessing.equity_asof)를 읽는 가용성 점검 단계라 그 둘 뒤, features 앞에 둔다.
 FINAL_STAGES = ("ingest", "features", "base-features")   # --final(전체 기간 표)을 받는 단계. 분석·검정 단계는 개발 표만
-STAGES = ("ingest", "collect", "observe", "features", "h1-test", "h1-pca-variance", "h1-pca-structure", "h1-pca-ic", "h1-constrained-pca", "h1-hypothesis", "h1-mean-tests", "h3-test", "h3-hypothesis", "h3-overlap", "base-features", "validate", "final-test")
+STAGES = ("ingest", "observe", "features", "h1-test", "h1-pca-variance", "h1-pca-structure", "h1-pca-ic", "h1-constrained-pca", "h1-hypothesis", "h1-mean-tests", "h3-test", "h3-hypothesis", "h3-overlap", "base-features")
 
 
 def load_config(config_path: Path) -> Config:
     """YAML 설정 경로를 받아 실험 설정 매핑을 반환한다.
 
     최상위 값은 매핑이어야 한다. 읽기 오류와 YAML 문법 오류는 호출자에게 전달한다.
-    TODO: 열 대응, 단위, 특징 정의, 기간과 후보의 의미적 정합성을 검증한다.
-    H2/H4를 활성화한 경우 각 절의 필수 명세가 null이면 오류로 처리한다.
-    비활성 확장 명세는 기준모형 실행의 필수 조건으로 요구하지 않는다.
     """
     with config_path.open("r", encoding="utf-8") as stream:
         config = yaml.safe_load(stream)
@@ -190,25 +187,6 @@ def plan_observe(config: Config, *, root: Path = Path("."), execute: bool = Fals
     return result
 
 
-def plan_collect(config: Config) -> None:
-    """공시와 활성화된 정책·뉴스 자료를 확보하고 공개시점 기준으로 정리한다.
-
-    TODO: 원문·추출문 보존 -> 종목 연결 -> 공시 계정 선택 -> PIT 검사.
-    중복 수집을 방지하고 결합 결과는 data/interim/asof.parquet에 저장한다.
-    H2.enabled이면 한국은행 발표문·공개시점·수집/추출 상태를 보존하고
-    POLICY_TEXT_COLUMNS 형식으로 정리한다. H2.lexicon/context_rules를 표현 집계에 전달한다. 공개시점은
-    H2.publication_date_rule에 따라 실제 공개일을 우선하고 proxy 사용 여부를 보존한다.
-    기업규모는 월간 패널의 직전 월말 시가총액을 H2.sensitivity_spec에 따라 준비한다.
-    H4.enabled이면 H4.search_spec의 동일 검색조건으로 뉴스 API를 우선 확인한다.
-    부족 구간은 이용조건을 확인한 웹 수집으로 보완하고 NEWS_ARTICLE_COLUMNS와
-    월별 coverage를 구성한다. 요청 기간·검색 위치 제한과 실제 누락범위를 기록한다.
-    확장을 비활성화하면 해당 자료 수집을 요구하지 않는다.
-    수집기와 분석기를 분리하고 저장된 원문·추출문을 재사용한다.
-    재실행 시 이미 확보된 원문을 중복 수집하지 않고 실패·재수집 범위를 구분한다.
-    """
-    raise NotImplementedError
-
-
 FEATURES_H1_RUNS = Path("outputs/run_id/FEATURES_H1")
 
 
@@ -219,7 +197,7 @@ def check_observe_current(config: Config, *, root: Path = Path(".")) -> dict:
 
 def plan_features(config: Config, *, root: Path = Path("."), execute: bool = False, verify_existing: bool = False,
                   final: bool = False) -> dict:
-    """H1 표 3개와 H3 표(data/processed/h3.parquet)를 계산·검사·저장. samples·목표 결합은 TODO.
+    """H1 표 3개와 H3 표(data/processed/h3.parquet)를 계산·검사·저장한다. 목표값 결합은 모델 단계에서 한다.
 
     H3 계약 검산(validate_h3_contract)을 전체 자료에 돌려 약 6~7분 걸린다. 실행 기록 폴더 이름(FEATURES_H1)은 유지한다.
     final=True: 최종 표(data/final의 panel·eligibility·asof, 기준월 끝 = 자료 끝의 전달)로 같은 계산·검사를 하고
@@ -514,49 +492,11 @@ def plan_base_features(config: Config, *, root: Path = Path("."), execute: bool 
     return run(root, config, execute=True)
 
 
-def plan_validate(config: Config) -> None:
-    """공통 표본과 연별 Fold로 세 모형의 후보를 비교하고 설정을 선택한다.
-
-    TODO: 학습행 전처리 적합 -> 후보별 적합·예측 -> 실제값 1:1 결합 ->
-    월별 IC -> 공통 유효월 평균 -> 모형별 동률 규칙 적용.
-    수렴 실패와 평가 불가 사유, 예측값 및 월별 IC를 기록한다.
-    활성 확장마다 H1/H3와 해당 주효과·상호작용을 입력으로 구성한다.
-    H2는 H2_VALUE_COLUMNS, H4는 mom과 H4_VALUE_COLUMNS를 보존한다.
-    기준·확장모형 모두 같은 가용 종목·목표월로 다시 학습·평가한다.
-    외부자료 학습 이력이 5년 미만이면 해당 확장 검증을 보류한다.
-    """
-    raise NotImplementedError
-
-
-def final_test(config: Config) -> None:
-    """동결한 설정으로 최종평가를 수행하는 진입점.
-
-    TODO: Train 내부 설정 확정 -> 2001~2021 전체 학습행으로 모형·입력 변환기
-    재적합 -> Test 최초 열람·적재 -> 고정 절차로 한 번 예측·평가·보고.
-    Warmup은 특징·시차·상태 초기화에만 사용하고 모형 학습·평가에서 제외한다.
-    모형·변환기는 models/, 최종 예측·월별 IC·요약표는 outputs/final_test/에 저장한다.
-    Test 데이터 접근을 차단한다.
-    """
-    raise PermissionError("Test 데이터 접근이 차단되었습니다.")
-
-
-def run_stage(stage: str, *, config: Config) -> None:
-    """단계명과 실험 설정을 받아 해당 처리 단계를 선택한다.
-
-    TODO: 단계명과 선행 품질 검사 결과를 확인하고 입력·출력을 연결한다.
-    오류가 발생하면 후속 처리를 중단하고 영향 범위를 기록한다.
-    """
-    if stage == "final-test":
-        raise PermissionError("Test 데이터 접근이 차단되었습니다.")
-    raise NotImplementedError
-
-
 def main(argv: Sequence[str] | None = None) -> None:
     """CLI: --config(기본 config/experiment.yaml) --stage <단계> [--execute].
 
-    현재 구현된 단계는 ingest·observe·features(H1만)·h1-test(2단계)다. --execute 없이 실행하면 ingest는 계산·검사만, observe는 선행 조건만 확인하고
-    저장하지 않는다. features는 공통 data 입력으로 계산·검사한다. collect(as-of)는 equity_dating·equity_asof
-    CLI로 따로 만든다. h1-test는 execute 없으면 선행 조건·승인 설정만 검사한다. 다른 단계는 run_stage에서 그대로 NotImplementedError/PermissionError로 멈춘다.
+    단계는 STAGES 순서다. --execute 없이 실행하면 ingest는 계산·검사만, observe·h1-test 등은 선행 조건만 확인하고 저장하지 않는다.
+    as-of 표는 src.preprocessing.equity_asof로 따로 만든다. --final은 FINAL_STAGES만 받는다.
     """
     import argparse
     import json
@@ -566,7 +506,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--stage", required=True, choices=STAGES)
     parser.add_argument("--execute", action="store_true", help="표와 실행 기록을 저장")
     parser.add_argument("--final", action="store_true",
-                        help="최종 표: 교수님 CSV 전체 기간(테스트·2026 포함)으로 DATA_PERIOD.final_dir에 만든다(ingest·features·base-features)")
+                        help="최종 표: 제공 CSV 전체 기간(테스트·2026 포함)으로 DATA_PERIOD.final_dir에 만든다(ingest·features·base-features)")
     args = parser.parse_args(argv)
     config = load_config(Path(args.config))
     runners = {"ingest": plan_ingest, "observe": plan_observe, "features": plan_features, "h1-test": plan_h1_test,
@@ -574,14 +514,10 @@ def main(argv: Sequence[str] | None = None) -> None:
                "h1-constrained-pca": plan_h1_constrained_pca, "h1-hypothesis": plan_h1_hypothesis,
                "h1-mean-tests": plan_h1_mean_tests, "h3-test": plan_h3_test, "h3-hypothesis": plan_h3_hypothesis,
                "h3-overlap": plan_h3_overlap, "base-features": plan_base_features}
-    if args.stage in runners:
-        runner = runners[args.stage]
-        if args.final and args.stage not in FINAL_STAGES:
-            raise PermissionError(f"final_not_supported_for:{args.stage}")
-        result = runner(config, execute=args.execute, **({"final": True} if args.final else {}))
-        print(json.dumps(result, ensure_ascii=False, indent=1, default=str))
-        return
-    run_stage(args.stage, config=config)
+    if args.final and args.stage not in FINAL_STAGES:
+        raise PermissionError(f"final_not_supported_for:{args.stage}")
+    result = runners[args.stage](config, execute=args.execute, **({"final": True} if args.final else {}))
+    print(json.dumps(result, ensure_ascii=False, indent=1, default=str))
 
 
 if __name__ == "__main__":

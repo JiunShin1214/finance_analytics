@@ -22,7 +22,7 @@ model_test·panel의 개발 기간 차단은 final_scope() 블록 안에서만 �
 
 명령
   python -m src.final_predict train   [--sets ...] [--execute]
-  python -m src.final_predict predict [--sets ...] [--execute]   (--execute면 outputs/final/predict/<시각>/에 저장)
+  python -m src.final_predict predict [--sets ...] [--execute]   (--execute면 outputs/final/predict/<시각>/에 저장하고 제출 파일은 프로젝트 맨 위에도 복사)
 """
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ import argparse
 import copy
 import hashlib
 import json
+import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -55,6 +56,7 @@ MODEL_DIR = Path('models/final')
 REFERENCE_DIR = 'models/final_{device}'
 # 예측 CSV는 어느 컴퓨터에서든 같은 바이트로(2026-12-02: Windows는 CRLF, Linux는 LF로 써서 내용이 같아도 해시가 달랐음)
 CSV = {'encoding': 'utf-8-sig', 'lineterminator': '\n'}
+SUBMIT_FILES = ('predictions_self_test.csv', 'predictions.csv', 'predictions_partial.csv')   # 예측 폴더와 프로젝트 맨 위에 같이 둔다
 
 
 def final_spec(config: dict) -> dict:
@@ -236,6 +238,18 @@ def load_saved(root: Path, kind: str, set_name: str) -> dict:
     return {**meta, 'raw': raw}
 
 
+def copy_to_top(folder: Path, root: Path) -> list[str]:
+    """예측 폴더의 제출 파일을 프로젝트 맨 위에 복사한다. 이번 폴더에 없는 파일의 이전 사본은 지운다
+    (예: 2026년 자료를 뺀 뒤 예전 predictions.csv가 남지 않게). 맨 위에 남은 파일 이름을 돌려준다."""
+    for name in SUBMIT_FILES:
+        made, top = folder / name, root / name
+        if made.is_file():
+            shutil.copyfile(made, top)
+        elif top.is_file():
+            top.unlink()
+    return [n for n in SUBMIT_FILES if (root / n).is_file()]
+
+
 def _commit(root: Path) -> dict:
     try:
         head = subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
@@ -314,7 +328,7 @@ def main(argv=None) -> int:
             'sets': {}}
     for s, o in out.items():
         tag = s.replace('+', '_')
-        if s == final['input_set']:   # 제출 파일(열 형식은 교수님 답 대기: 지금은 종목·기준월·목표월·점수·월 안 순위)
+        if s == final['input_set']:   # 제출 파일: 종목·기준월·목표월·점수·월 안 순위
             o['self_test'][cols].to_csv(folder / 'predictions_self_test.csv', index=False, **CSV)
             if len(o['live']):
                 complete = o['live_months'] == pd.period_range(*LIVE, freq='M').astype(str).tolist()
@@ -327,6 +341,7 @@ def main(argv=None) -> int:
                            'icir': float(o['ic'].mean() / o['ic'].std(ddof=1)), 'live_rows': int(len(o['live'])), 'live_target_months': o['live_months']}
     (folder / 'run.json').write_text(json.dumps(meta, ensure_ascii=False, indent=2, default=str), encoding='utf-8')
     print('저장:', folder)
+    print('맨 위 사본:', ', '.join(copy_to_top(folder, root)))
     return 0
 
 

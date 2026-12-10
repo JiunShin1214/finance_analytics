@@ -31,11 +31,9 @@ class PipelineStageTests(unittest.TestCase):
             table.to_parquet(root/config['PATHS'][name],index=False)
         return config
 
-    def test_steps_and_final_test_guard(self):
-        from src.pipeline import final_test
+    def test_steps_order(self):
         self.assertLess(STAGES.index('ingest'),STAGES.index('features'))
         self.assertLess(STAGES.index('features'),STAGES.index('h1-test'))
-        with self.assertRaises(PermissionError):final_test({})
 
     def test_valid_data_without_any_outputs_or_history(self):
         with tempfile.TemporaryDirectory() as d:

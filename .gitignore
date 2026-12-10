@@ -58,6 +58,10 @@ credentials/
 # 결과 비교 노트북은 관리자 개인용(공유 안 함, 2026-11-15)
 /notebook/model_test_summary.ipynb
 /outputs/데이터관측/
+# 예측 파일의 맨 위 사본(predict 단계가 outputs/final/predict/<시각>/에서 복사, 2026-12-10). 제출 폴더에만 둔다
+/predictions_self_test.csv
+/predictions.csv
+/predictions_partial.csv
 
 # 별도 경로에 저장한 모형·배열 산출물
 *.joblib

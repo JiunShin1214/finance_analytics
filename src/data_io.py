@@ -192,9 +192,9 @@ def normalize_columns_contract(table: DataFrame, *, column_mapping: Mapping[str,
 
 def validate_input_schema(table: DataFrame, *, contract_name: str, config: Config,
                           last_month: str = DEVELOPMENT_MONTHS["train_2001_2021"][1]) -> None:
-    """현재는 개발용 관측 panel만 검증. 다른 입력/PIT 계약은 미구현이다."""
+    """제공 CSV를 펼친 panel 표를 검사한다(열·종목×월 유일·기간·단위·자료형·적격성 결측). contract_name은 "panel"만 받는다."""
     if contract_name != "panel":
-        raise NotImplementedError("only the development panel schema is implemented")
+        raise ValueError(f"unknown_contract:{contract_name}")
     if not table.columns.is_unique or not set(WIDE_PANEL_COLUMNS).issubset(table.columns):
         raise ValueError("missing or duplicated panel columns")
     enforce_unique_stock_month(table, month_column="month")
@@ -215,12 +215,3 @@ def validate_input_schema(table: DataFrame, *, contract_name: str, config: Confi
             raise ValueError(f"{field}: text values required")
     if str(table["eligible"].dtype) != "boolean" or not table["eligible"].isna().all():
         raise ValueError("raw wide files do not certify historical eligibility")
-
-
-def write_output_contract(table: DataFrame, path: Path, *, contract_name: str, config: Config) -> None:
-    """표와 출력 경로를 받아 계약에 맞는 CSV 또는 Parquet 파일로 저장한다.
-
-    TODO: 필수 열, 유일키, 품질 검사 결과를 확인하고 저장한다.
-    CSV는 UTF-8을 사용한다. 원본 및 기존 산출물의 충돌은 오류로 처리한다.
-    """
-    raise NotImplementedError

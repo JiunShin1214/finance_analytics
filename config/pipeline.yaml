@@ -130,7 +130,7 @@ steps:
   requires: []
   uses_test: true
 
-# 팀원 실험: 팀원이 commands와 requires를 채운다(README 12절). 비어 있으면 건너뛴다. 결과는 outputs/model_results/<이름>/monthly_ic.csv
+# 추가 실험: 칸마다 commands와 requires를 적는다(README 12절). 비어 있으면 건너뛴다. 결과는 outputs/model_results/<이름>/monthly_ic.csv
 team:
   h2:
     commands: ["src.h2.evaluation.team_replay --execute"]

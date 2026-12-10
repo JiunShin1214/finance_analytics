@@ -192,16 +192,3 @@ class InputSchemaTests(unittest.TestCase):
         result = normalize_columns_contract(source, column_mapping={"value": "source_label"})
         pd.testing.assert_series_equal(result["value"], source["source_label"], check_names=False)
         self.assertEqual(source.columns.tolist(), ["source_label"])
-
-
-@unittest.skip("입력 외 공시 PIT·H2/H4·확장 스키마는 아직 미구현")
-def test_schema_contract() -> None:
-    """후속 공시·확장 특징의 PIT·상태 계약은 구현 후 검증한다.
-
-    TODO: 기업번호 연결 유효기간 중복, 미래 공시·정정 소급,
-    월말 시각불명 다음 기준월 반영을 확인한다.
-    H2 점수 식·분모0, 무발표와 수집/추출 실패, 기업규모 표준화·결합 변수를 확인한다.
-    H4 기사 중복·검색조건·분자/분모, 기사0건과 실패·유효비율0, 원 모멘텀·곱을 확인한다.
-    활성 확장만 필수열·null 명세를 검사하고 특징/목표/확장별 제외사유를 보존한다.
-    """
-    raise NotImplementedError

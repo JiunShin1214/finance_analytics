@@ -8,12 +8,12 @@
   python -m src.run_pipeline --all --skip models,inputs,tuning,leak_truncation --execute 전부(모델 선정과 오래 걸리는 단계는 빼고)
   ... --device cpu                                          XGBoost를 CPU로(기본 cuda = GPU). GPU를 못 쓰는데 cuda면 학습 단계에서 멈춘다
 
-- 필요한 입력이 없는 단계는 이유를 적고 건너뛰고, 실패하면 멈춘다. 건너뛴 단계가 있으면(팀원 실험 제외) 종료 코드가 1이다.
+- 필요한 입력이 없는 단계는 이유를 적고 건너뛰고, 실패하면 멈춘다. 건너뛴 단계가 있으면(추가 실험 제외) 종료 코드가 1이다.
 - {predict}는 지금 저장된 모델·최종 표로 만든 예측 폴더만 쓴다(모델과 입력 표의 해시가 같은 것 가운데 최근). 최신이라는 것만으로 고르지 않는다.
 - 모델 선정(1~9)은 2021년까지의 표만 쓴다. 2022년 이후를 쓰는 단계는 '테스트 사용'으로 표시한다.
 - 다시 튜닝하려면 --run에 새 이름을 준다. 같은 이름이면 저장된 단위를 다시 쓰며, 코드·입력·설정이 다르면 멈춘다.
   저장된 선정 결과와 다른 장치로 같은 이름의 모델 비교·입력·튜닝(models, inputs, tuning)을 실행하면 그 결과를 덮어쓰게 되므로 시작 전에 멈춘다.
-- 팀원 결과(outputs/model_results/<칸>/monthly_ic.csv)는 모델·입력마다 2006-01~2021-12의 192개월, 유한한 IC(−1~1), 그 달 채점 종목 수 n이
+- 추가 실험 결과(outputs/model_results/<칸>/monthly_ic.csv)는 모델·입력마다 2006-01~2021-12의 192개월, 유한한 IC(−1~1), 그 달 채점 종목 수 n이
   공통 채점 표본(133,876행)과 같아야 통과한다. 결과를 run_summary.json에 넣으려면 summary 단계도 함께 실행한다(--steps team_mlp,summary).
 기록: outputs/pipeline/<시각>/run.json과 단계별 로그. summary 단계는 outputs/final/run_summary.json을 만든다.
 """
@@ -48,7 +48,7 @@ TEAM_MONTHS = pd.period_range('2006-01', '2021-12', freq='M').astype(str).tolist
 # ---------------------------------------------------------------- 단계
 
 def load(root: Path = ROOT) -> dict:
-    """단계 목록을 읽고 규칙을 확인한다. 팀원 실험은 team_<이름> 단계로 요약 앞에 놓는다."""
+    """단계 목록을 읽고 규칙을 확인한다. 추가 실험은 team_<이름> 단계로 요약 앞에 놓는다."""
     spec = yaml.safe_load((root / CONFIG).read_text(encoding='utf-8'))
     for s in spec['steps']:
         if set(s) != STEP_KEYS:
@@ -56,7 +56,7 @@ def load(root: Path = ROOT) -> dict:
     names = [s['name'] for s in spec['steps']]
     if SELECTION_LAST in names and any(s['uses_test'] for s in spec['steps'][:names.index(SELECTION_LAST) + 1]):
         raise ValueError('selection_step_must_not_use_test')
-    team = [{'name': f'team_{n}', 'what': f'팀원 실험: {n}', 'minutes': None, 'uses_test': False, **t} for n, t in spec['team'].items()]
+    team = [{'name': f'team_{n}', 'what': f'추가 실험: {n}', 'minutes': None, 'uses_test': False, **t} for n, t in spec['team'].items()]
     cut = names.index('summary') if 'summary' in names else len(names)
     spec['steps'] = [*spec['steps'][:cut], *team, *spec['steps'][cut:]]
     names = [s['name'] for s in spec['steps']]
@@ -159,11 +159,11 @@ def run_step(root: Path, step: dict, spec: dict, run: str, log_path: Path, devic
         try:
             out['team_result'] = team_result(root, step['name'])
         except (OSError, ValueError) as e:
-            return {**out, 'status': '실패', 'reason': f'팀원 결과 형식: {e}'}
+            return {**out, 'status': '실패', 'reason': f'추가 실험 결과 형식: {e}'}
     return out
 
 
-# ---------------------------------------------------------------- 팀원 결과와 실행 요약
+# ---------------------------------------------------------------- 추가 실험 결과와 실행 요약
 
 @functools.lru_cache(maxsize=None)
 def common_counts(root: Path) -> dict:
@@ -294,6 +294,9 @@ def summary(root: Path, spec: dict, run: str) -> dict:
                               **{s: {k: v.get(k) for k in ('self_test_months', 'mean_ic', 'icir', 'model_sha256', 'live_target_months')}
                                  for s, v in p['sets'].items()}}
         out['predictions'].update(prediction_files(root / ctx['predict']))
+        out['predictions']['top_copies'] = {n: '없음' if not (root / n).is_file() else '같음' if sha(root / n) == out['predictions'][n] else '다름'
+                                            for n in ('predictions_self_test.csv', 'predictions.csv', 'predictions_partial.csv')
+                                            if (root / ctx['predict'] / n).is_file()}   # 프로젝트 맨 위 사본이 이 예측 폴더와 같은지
 
     a = root / spec['out'].format(run=run)
     cut, labels, proc, annual = (read(a / f'{n}.json') for n in ('truncation', 'leak_check', 'procedure_check', 'annual_check'))

@@ -1,16 +1,16 @@
 # 최종 실행 가이드
 
-> 2026년 교수님 CSV는 지금 파일과 같은 형식(4절)이라고 보고 만들었다.
+> 2026년 제공 CSV는 지금 파일과 같은 형식(4절)이라고 보고 만들었다.
 
-## 1. 이 꾸러미가 하는 일
+## 1. 하는 일
 
-교수님이 제공한 월별 자료와 공개 자료로 KOSPI 보통주의 종목×월 피처 표를 만들고, 고정된 모델로 다음 달 수익률 순위를 예측한다.
-명령 하나가 2000년부터 자료의 마지막 달까지 모든 표를 다시 계산하고 예측한다. 교수님 CSV·marcap·KRX 목록·코스피 지수·DataGuide·DART는
-자료를 추가하면 코드와 설정을 고치지 않고 읽힌다(4절).
+수업에서 제공한 월별 자료(제공 CSV)와 공개 자료로 KOSPI 보통주의 종목×월 피처 표를 만들고, 고정된 모델로 다음 달 수익률 순위를 예측한다.
+명령 하나가 2000년부터 자료의 마지막 달까지 모든 표를 다시 계산하고 예측한다. 제공 CSV·marcap·KRX 목록·코스피 지수·DataGuide·DART는
+자료를 추가하면 코드와 설정을 그대로 둔 채 읽힌다(4절).
 
 ## 2. 환경
 
-- Python 3.12.10, 패키지는 `requirements.txt`(버전 고정). 팀원 실험용 패키지(torch·catboost·interpret-core는 MLP·CatBoost·EBM을
+- Python 3.12.10, 패키지는 `requirements.txt`(버전 고정). 추가 실험용 패키지(torch·catboost·interpret-core는 MLP·CatBoost·EBM을
   처음부터 학습할 때, statsmodels는 H2 실험 재채점에)도 함께 설치된다.
 - Windows PowerShell 기준 명령. 프로젝트 루트에서 실행한다. Linux·Colab 터미널·GPU 서버에서는 2-2를 본다.
 
@@ -21,19 +21,19 @@ python -m venv .venv
 
 ### 2-1. 자료와 모델 두기
 
-- 팀 공유 드라이브의 `data` 폴더(https://drive.google.com/drive/folders/1V85u5knSaYdM0NyOQS4diZodeZn4PTCK)를 내려받아 프로젝트 폴더 안
-  `data/`로 둔다. 로그인하지 않아도 열린다. 여러 zip으로 나뉘어 받아지면 같은 폴더에 푼다. 원자료(`raw/`), 공시 표, 학습용 표
-  (`interim/`, `processed/`), 최종 표(`final/`)가 모두 들어 있다(5절).
+- 제출 폴더(구글 드라이브)에는 코드와 함께 `data/`, `models/`, `outputs/`가 들어 있다. 폴더째 내려받아 그 폴더에서 그대로 실행한다.
+  여러 zip으로 나뉘어 받아지면 같은 폴더에 푼다. `data/`에는 원자료(`raw/`), 공시 표, 학습용 표(`interim/`, `processed/`), 최종 표(`final/`)가
+  모두 들어 있다(5절).
 - `models/final/`(제출 모델, GPU로 학습), `models/final_cpu/`(같은 설정을 CPU로 학습한 비교용 모델), `outputs/tuning/`(모델을 고른 기록),
-  `outputs/model_results/jiun/`(16 Fold 검증 결과. 분석·강건성·누수 점검 단계가 읽음)도 같은 위치에 둔다. `models/`가 없으면 예측 전에
-  학습부터 하게 되어 제출본과 다른 모델이 된다(3-2).
-- `data` 폴더 자체를 링크로 두어도 되지만, 안의 파일을 하나씩 다른 곳으로 링크하면 읽기를 거부한다.
+  `outputs/model_results/jiun/`(16 Fold 검증 결과. 분석·강건성·누수 점검 단계가 읽음)도 제출 폴더에 있다. Git 저장소에서 시작하면 제출 폴더의
+  `data/`, `models/`, `outputs/`를 저장소 폴더 안 같은 위치에 둔다. `models/`가 없으면 예측 전에 학습부터 하게 되어 제출본과 다른 모델이 된다(3-2).
+- `data` 폴더는 폴더째 링크로 둘 수 있다. 안의 파일을 하나씩 다른 곳으로 링크하면 읽기 전에 멈춘다.
 - 한글 이름 파일이 있어 Windows 탐색기로 압축해 Linux에서 풀면 이름이 깨질 수 있다. 드라이브에서 받거나 파이썬으로 압축한 파일을 쓴다.
 
 ### 2-2. GPU와 CPU, 다른 운영체제
 
 - XGBoost 장치는 `--device cuda`(기본, GPU) 또는 `--device cpu`로 고른다. LightGBM과 선형모형은 항상 CPU다.
-- GPU를 못 쓰는데 `cuda`면 학습 단계에서 멈춘다(XGBoost는 원래 경고만 내고 CPU로 학습한다). `--device cpu`를 붙여 다시 실행한다.
+- GPU를 쓸 수 없는 환경에서 `cuda`를 주면 학습 단계에서 멈춘다(XGBoost 기본 동작은 경고 뒤 CPU 학습이라 따로 멈추게 했다). `--device cpu`를 붙여 다시 실행한다.
 - `requirements.txt`의 XGBoost 3.4.1은 CUDA 13용이다. NVIDIA 드라이버 580 이상이 필요하다(`nvidia-smi`의 CUDA Version이 13 이상).
   드라이버를 올릴 수 없으면 `--device cpu`를 쓴다.
 - Linux·GPU 서버·Colab 터미널:
@@ -49,18 +49,18 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt    
 ## 3. 실행
 
 실행 명령은 `python -m src.run_pipeline` 하나다. 단계 목록·순서·예상 시간은 `config/pipeline.yaml`에 있고, 이 명령이 단계마다 필요한
-하위 명령을 차례로 부른다. `src/pipeline.py`는 그 하위 명령 가운데 하나(1단계 `dev_tables`가 학습용 표를 만들 때 부름)라 따로 실행하지 않는다.
+하위 명령을 차례로 부른다. `src/pipeline.py`는 그 하위 명령 가운데 하나다(1단계 `dev_tables`가 학습용 표를 만들 때 부름).
 
 ### 3-0. 명령 읽는 법
 
 | 붙이는 것 | 뜻 |
 |---|---|
-| (아무것도 붙이지 않음) | 단계 목록, 예상 시간, 지금 실행할 수 있는지만 보여 준다. 아무것도 실행하지 않는다 |
+| (옵션 없음) | 단계 목록, 예상 시간, 지금 실행할 수 있는지를 보여 준다(확인만) |
 | `--preset <묶음>` | 정해 둔 묶음을 실행한다. `predict` = final_tables·predict·manifest·summary, `reproduce` = predict 묶음에 train을 더함, `selection` = models·inputs·tuning·contribution·select |
 | `--steps a,b` | 적은 단계만 실행한다. 이름은 아래 표의 영어 이름을 쉼표로 띄어쓰기 없이 잇는다 |
 | `--all` | 모든 단계를 순서대로 실행한다 |
 | `--skip a,b` | 위 셋으로 고른 단계 가운데 뺄 단계. `--preset`·`--steps`·`--all` 어디에나 붙는다 |
-| `--execute` | 실제로 실행한다. 없으면 고른 단계와 실행할 수 있는지만 보여 준다 |
+| `--execute` | 실제로 실행한다. 붙이지 않으면 고른 단계와 실행할 수 있는지만 보여 준다 |
 | `--device cuda` 또는 `cpu` | XGBoost 학습 장치(기본 `cuda`). 저장된 모델로 하는 예측은 장치와 관계없이 같다(3-2) |
 | `--run <이름>` | 모델 선정 결과를 두는 이름(기본 `final`, `outputs/tuning/<이름>/`). 선정을 다시 돌릴 때 새 이름을 준다 |
 
@@ -72,7 +72,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt    
 | 순서 | 이름 | 하는 일 | 예상 시간(CPU) | 2022년 이후 자료 |
 |---|---|---|---|---|
 | 1 | `dev_tables` | 학습용 표(2000~2021): 패널·적격성·자기자본 시점·H1·H3·기본 피처 | 35분 | |
-| 2 | `hypothesis` | 가설 4개의 월별 IC·회귀 검정 | 2분 | |
+| 2 | `hypothesis` | 가설 4개의 월별 IC·회귀 검정(결과가 이미 있으면 다시 계산해 같은지만 확인) | 2분 | |
 | 3 | `models` | baseline·모델 비교(선형 → 트리 회귀 → 순위 모델, 16 Fold) | 80분 | |
 | 4 | `inputs` | 입력 선택(순위 모델 3개 × 입력 5개) | 138분 | |
 | 5 | `tuning` | 학습률·트리 수 → L2·잎·추출 → 시드 5개 | 531분 | |
@@ -81,14 +81,14 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt    
 | 8 | `missing_fill` | 결측 채움 방법 4가지 비교 | 75분 | |
 | 9 | `validation` | 16 Fold 검증 예측·SHAP | 48분 | |
 | 10 | `final_tables` | 최종 표: 2000년부터 자료 끝까지 10개 | 20분 | 씀 |
-| 11 | `train` | 최종 학습. 저장된 모델이 있으면 비교만 하고 덮어쓰지 않음 | 8분 | |
+| 11 | `train` | 최종 학습. 저장된 모델이 있으면 비교만 하고 파일은 그대로 둠 | 8분 | |
 | 12 | `predict` | 저장된 모델로 2022년 이후 예측 | 3분 | 씀 |
 | 13 | `analysis` | 성과 분석, 부트스트랩·거래비용, 보고서 그림 9개 | 25분 | 씀 |
 | 14 | `robustness` | 의심 입력(배당·회계·EPU)을 빼고 다시 학습 | 60분 | |
 | 15 | `leak_checks` | 누수 점검: 재무 시작일, 학습·검증·테스트 분리, 정답 섞기·한 달 늦추기 | 90분 | 씀 |
 | 16 | `leak_truncation` | 기준월 뒤 자료를 지우고 표를 다시 만들어 값이 같은지(3개 기준월) | 115분 | 씀 |
 | 17 | `manifest` | 자료 목록 `data_manifest.csv` | 1분 | 씀 |
-| | `team_h2`, `team_h4`, `team_mlp`, `team_catboost`, `team_ebm` | 팀원 실험: 저장된 결과를 다시 채점해 맞는지 확인 | | |
+| | `team_h2`, `team_h4`, `team_mlp`, `team_catboost`, `team_ebm` | 추가 실험(H2·H4·MLP·CatBoost·EBM): 저장된 결과를 다시 채점해 맞는지 확인 | | |
 | 18 | `summary` | 실행 요약 `outputs/final/run_summary.json` | 1분 | 씀 |
 
 모델을 고르는 단계(1~9)는 2021년까지의 표만 쓴다.
@@ -110,32 +110,37 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt    
 .\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --preset predict --skip manifest --execute
 # 오래 걸리는 모델 선정 단계와 이후 자료 차단을 빼고 전부
 .\.venv\Scripts\python.exe -B -X utf8 -m src.run_pipeline --all --skip models,inputs,tuning,leak_truncation --execute
+# 단위 테스트(419개, 약 4분)
+.\.venv\Scripts\python.exe -B -X utf8 -m unittest discover -s tests -p 'test_*.py'
 ```
+
+- XGBoost 학습 단계를 노트북으로 GPU에서 돌리는 방법(Colab 또는 NVIDIA GPU가 있는 PC)은 README 8절에 있다.
 
 - 제출 모델(GPU)을 다시 학습하는 것은 `--preset reproduce`(기본 cuda)이고, 모델 선정 표(CPU)를 다시 만드는 것은 `--preset selection --run <새 이름> --device cpu`다.
   저장된 선정 결과(`outputs/tuning/final`)와 다른 장치로 같은 이름의 models·inputs·tuning을 실행하면 덮어쓰기 전에 멈춘다.
-- 팀원 실험(`team_*`)은 최종 모델·예측에 영향을 주지 않는다. 팀원 결과(`outputs/model_results/<이름>/`)가 저장소에 들어 있어
-  학습하지 않고 저장된 예측을 지금 학습용 표로 다시 채점해 맞는지 본다. 결과 파일이 하나라도 없으면 처음부터 학습하는데, 이때 쓰는
-  torch·catboost·interpret도 `requirements.txt`에 들어 있다. 팀원 실험만 돌리려면 `--steps team_h2,team_h4,team_mlp,team_catboost,team_ebm,summary`.
+- 추가 실험(`team_*`)은 최종 모델·예측과 따로 돈다. 결과(`outputs/model_results/<칸 이름>/`)가 저장소에 들어 있어
+  저장된 예측을 지금 학습용 표로 다시 채점해 맞는지 본다. 결과 파일이 하나라도 빠지면 처음부터 학습하고, 이때 쓰는
+  torch·catboost·interpret도 `requirements.txt`에 들어 있다. 추가 실험만 돌리려면 `--steps team_h2,team_h4,team_mlp,team_catboost,team_ebm,summary`.
 
 ### 3-1. 최종 표와 예측
 
 - 최종 표(`src.final_build`): 패널·적격성·거래일 → 자기자본 공시일 → 자기자본 → H1·H3 → 기본 피처 → H4. 결과는 `data/final/`의 표 10개.
-  새로 만든 과거 값이 학습에 쓴 표·이전 최종 표와 다르면 표를 바꾸지 않고 멈춘다(어느 표·열·몇 행인지 출력). 소수점 끝자리 차이
+  새로 만든 과거 값이 학습에 쓴 표·이전 최종 표와 다르면 기존 표를 그대로 두고 멈춘다(어느 표·열·몇 행인지 출력). 소수점 끝자리 차이
   (상대 1e-9 안)는 다른 컴퓨터에서 계산하면 생기므로 같은 값으로 보고 건수만 적는다. 허용된 차이는
   `config/experiment.yaml`의 `DATA_PERIOD.known_history_changes`에 이유와 함께 적혀 있다.
-- 예측(`src.final_predict predict`): 저장된 고정 모델(`models/final/`)로 예측만 하고 학습하지 않는다. 모델 파일의 해시가 기록과 다르면 멈춘다.
+- 예측(`src.final_predict predict`): 저장된 고정 모델(`models/final/`)로 예측만 한다. 모델 파일의 해시가 기록과 다르면 멈춘다.
 - 결과: `outputs/final/predict/<시각>/`. `predictions_self_test.csv`(목표월 2022-01~2025-12, 48개월), `predictions.csv`(목표월 2026-01~06 여섯 달이
   모두 있을 때만, 일부 달만 있으면 `predictions_partial.csv`), `run.json`(모델·입력 표 해시, 월별 IC 요약). 저장 전에 중복, 점수의 유한,
   적격 종목 전부, 목표월 = 기준월 + 1을 검사한다.
-- 예측 파일 세 개의 열은 같다(UTF-8 BOM 포함이라 엑셀에서 한글이 깨지지 않음, 쉼표 구분). 한 행 = 기준월에 적격인 종목 하나.
+- 예측 파일은 제출 폴더 맨 위에도 복사한다. 실행할 때마다 시각 폴더가 새로 생겨 이전 결과는 남고, 맨 위 파일은 가장 최근 예측으로 바뀐다.
+- 예측 파일 세 개의 열은 같다(UTF-8 BOM 포함이라 엑셀에서 한글이 그대로 보임, 쉼표 구분). 한 행 = 기준월에 적격인 종목 하나.
 
 | 열 | 뜻 |
 |---|---|
-| `stock_id` | 종목 코드 6자리(앞의 0 유지, 교수님 CSV의 종목 코드와 같음) |
+| `stock_id` | 종목 코드 6자리(앞의 0 유지, 제공 CSV의 종목 코드와 같음) |
 | `base_month` | 기준월 t(YYYY-MM). 이 달 말까지의 정보로 예측한다 |
 | `target_month` | 목표월 t+1(YYYY-MM). 순위를 예측하는 수익률의 달 |
-| `score` | 모델 점수. 클수록 다음 달 수익률 순위가 높다고 예측한 것이다. 같은 달 안의 순서만 뜻이 있고 크기는 수익률이 아니다 |
+| `score` | 모델 점수. 클수록 다음 달 수익률 순위가 높다고 예측한 것이다. 같은 달 안의 순서만 뜻이 있다(점수 크기는 수익률과 단위가 다름) |
 | `rank_in_month` | 같은 목표월 안의 `score` 순위(1 = 가장 높음, 동점은 파일에서 먼저 나온 행이 앞) |
 - 파이프라인의 분석 단계는 지금 저장된 모델·최종 표와 해시가 같은 예측 폴더만 쓴다.
 
@@ -145,42 +150,42 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt    
 
 | 확인 | 명령 | 같다고 보장하는 것 | GPU |
 |---|---|---|---|
-| 재현: 제출한 결과 확인 | `--preset predict`(약 25분) | 최종 표, 두 예측 파일, 2022~2025 IC가 제출본과 같다 | 필요 없음 |
+| 재현: 제출한 결과 확인 | `--preset predict`(약 25분) | 최종 표, 두 예측 파일, 2022~2025 IC가 제출본과 같다 | CPU로 충분 |
 | 다시 학습: 과정 확인 | `--preset reproduce`(최종 모델, CPU 약 35분), `--preset selection`(선정 전체, CPU 약 14시간) | 같은 설정으로 학습된다. 모델 파일은 장치가 같으면 같고, 다르면 조금 다르다 | 선택 |
 
-- **재현**: 예측은 저장된 모델 파일(`models/final/`)로만 하고, 모델을 CPU로 읽어 계산하므로 GPU가 있든 없든 같다.
+- **재현**: 예측은 저장된 모델 파일(`models/final/`)로만 하고, 모델을 CPU로 읽어 계산하므로 GPU 유무와 관계없이 같다.
   같은 모델로 Colab(Linux)과 Windows에서 예측한 2022~2025 점수와 월 안 순위가 모두 같았다(점수 차이 0).
   2026년 예측(`predictions.csv`)도 이 명령으로 만든다.
 - **다시 학습**: 학습은 종목 쌍과 입력을 무작위로 뽑는다(시드 0). 장치(GPU·CPU), GPU 종류, 운영체제가 다르면 계산 순서가 달라 모델이
-  조금 다르게 나올 수 있다. 이때 `train`은 저장된 모델을 덮어쓰지 않고 점수 순위 상관과 상위 10% 겹침을 출력한다.
+  조금 다르게 나올 수 있다. 이때 `train`은 저장된 모델을 그대로 두고 점수 순위 상관과 상위 10% 겹침을 출력한다.
   - 제출 모델은 GPU(Colab Tesla T4, 드라이버 580.82)로 학습했다.
   - 같은 설정을 CPU로 학습한 모델은 `models/final_cpu/`에 있다. `--device cpu`로 다시 학습하면 이 모델과 바이트가 같은지도 출력한다.
-  - 우리가 본 장치 차이(CPU 대 T4): H3 감쇠계수 span 12 대 36(2021년 내부 검증 IC 0.1788 대 0.1798, 후보 사이 차이가 작아 장치에 따라
+  - 장치 차이(CPU 대 T4): H3 감쇠계수 span 12 대 36(2021년 내부 검증 IC 0.1788 대 0.1798, 후보 사이 차이가 작아 장치에 따라
     바뀜), 2022~2025 점수의 월별 순위 상관 평균 0.984(최소 0.944), 상위 10% 종목 겹침 88%.
   - 다시 학습한 차이의 크기(GPU 대 CPU): 검증 IC(2006~2021) 0.1170 대 0.1172(차이 −0.0002, NW t −0.26), 자체 테스트 IC(2022~2025)
-    0.1636 대 0.1653(차이 −0.0017, NW t −1.44). 두 기간 모두 차이가 유의하지 않다. 같은 장치에서 다시 학습하면 모델 파일까지 같았다.
+    0.1636 대 0.1653(차이 −0.0017, NW t −1.44). 두 기간 모두 |t|가 2보다 작다. 같은 장치에서 다시 학습하면 모델 파일까지 같았다.
 
 ## 4. 2026년분 자료 넣기
 
-자료의 마지막 달은 교수님 CSV의 마지막 달로 자동으로 정해진다. 아래 자료를 같은 기간까지 넣고 `--preset predict`를 실행한다.
-코드와 설정은 고치지 않는다. 새로 만든 표의 과거 값이 그대로인지도 같은 명령이 확인한다.
+자료의 마지막 달은 제공 CSV의 마지막 달로 자동으로 정해진다. 아래 자료를 같은 기간까지 넣고 `--preset predict`를 실행한다.
+코드와 설정은 그대로 둔다. 새로 만든 표의 과거 값이 그대로인지도 같은 명령이 확인한다.
 
-- **교수님 CSV**: 지금 파일과 같은 형식의 파일 6개를 `data/raw/`에 넣는다. 이름은 `<이름>__<변수>.csv`이고 변수는
+- **제공 CSV**: 지금 파일과 같은 형식의 파일 6개를 `data/raw/`에 넣는다. 이름은 `<이름>__<변수>.csv`이고 변수는
   `adjusted_monthly_return`, `raw_month_end_market_cap`, `raw_month_end_price`, `raw_month_end_shares_outstanding`, `company_name`, `isin`이다
-  (예: `live_2026__adjusted_monthly_return.csv`). 첫 달은 2026-01이어야 하고 빠진 달이 없어야 한다. 종목 열은 지금 파일과 같은 종목이어야 한다
+  (예: `live_2026__adjusted_monthly_return.csv`). 첫 달은 2026-01이고 달이 끊김 없이 이어져야 한다. 종목 열은 지금 파일과 같은 종목이어야 한다
   (순서는 달라도 열 이름대로 맞춰 읽는다). 종목이 다르면 더해진·빠진 종목 코드를 알려 주고 멈춘다.
-- **마지막 달**: CSV가 2026-05까지면 2026-05 말까지의 정보로 2026-06을 예측한다(6월 수익률은 없어도 된다). 이때 marcap과 상장·폐지 목록은
+- **마지막 달**: CSV가 2026-05까지면 2026-05 말까지의 정보로 2026-06을 예측한다(6월 수익률 칸은 비어 있어도 된다). 이때 marcap과 상장·폐지 목록은
   2026-06까지 있어야 한다.
-- **코스피 지수·EPU**: 예측에 쓰는 기준월까지 있어야 한다. 2026-06을 예측하려면 2026-05까지 필요하다. 없으면 표를 만들기 전에 어느 달이
-  없는지 알려 주고 멈춘다.
+- **코스피 지수·EPU**: 예측에 쓰는 기준월까지 있어야 한다. 2026-06을 예측하려면 2026-05까지 필요하다. 빠진 달이 있으면 표를 만들기 전에 그 달을
+  알려 주고 멈춘다.
 - **상장폐지 목록**: 지금 상장 목록에는 2026년 1~6월 폐지일이 적힌 종목이 이미 있다(450140, 033180, 042670, 019440, 138490).
-  2026년 상장폐지 목록을 넣지 않으면 2026년 자료가 한 달만 들어와도 멈춘다(4-2의 5번).
-- **DART 공시 목록·DataGuide**: 넣지 않아도 멈추지 않는다. 그 대신 2025 사업보고서(2026년 3월 접수)·2026 1분기 보고서를 쓰지 못해
-  2026-03~05 기준월도 2025 3분기·2024 사업보고서 값으로 예측한다(18개월 안이라 빈 칸은 아니다).
+  2026년 상장폐지 목록이 빠지면 2026년 자료가 한 달만 들어와도 멈춘다(4-2의 5번).
+- **DART 공시 목록·DataGuide**: 빠져도 실행은 이어진다. 이 경우 2026-03~05 기준월은 2025 사업보고서(2026년 3월 접수)·2026 1분기
+  보고서 대신 2025 3분기·2024 사업보고서 값으로 예측한다(18개월 안이라 값이 채워진다).
 
 | 자료 | 받는 곳 | 넣을 폴더 | 파일 이름 |
 |---|---|---|---|
-| 교수님 월별 CSV(수익률·시가총액·가격·주식 수·이름·ISIN) | 교수님 | `data/raw/` | `<이름>__<변수>.csv` 6개(위 설명) |
+| 제공 월별 CSV(수익률·시가총액·가격·주식 수·이름·ISIN) | 수업 제공 | `data/raw/` | `<이름>__<변수>.csv` 6개(위 설명) |
 | 일별 시세(marcap) | https://github.com/FinanceData/marcap (원천 KRX) | `data/raw/marcap/` | `marcap-YYYY.parquet` 그대로 |
 | KRX 상장 목록 | KRX Data Marketplace [20001] 신규상장종목 현황 | `data/raw/상장/` | 자유(폴더 안 CSV 전부 읽음, cp949) |
 | KRX 상장폐지 목록 | KRX Data Marketplace [20037] 상장폐지종목 현황 | `data/raw/상장폐지/` | 자유 |
@@ -196,8 +201,8 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt    
 1. https://data.krx.co.kr/contents/MDC/MDI/mdiLoader/index.cmd?menuId=MDC0201020501 접속 → 왼쪽 위 "화면번호/화면명 검색"에 화면 번호 입력.
 2. 상장폐지 [20037]: 시장구분 KOSPI, 폐지일 직접 입력(예: 20260101 ~ 20260630) → 조회 → CSV 다운로드 → `data/raw/상장폐지/`.
 3. 신규상장 [20001]: 시장구분 KOSPI, 상장유형·증권구분·국적 전체, 상장일 직접 입력 → 조회 → CSV → `data/raw/상장/`.
-4. 기간이 길면 조회가 안 될 수 있어 2년 단위로 나눠 받는다.
-5. `delisting_missing_from_delisting_list:<종목코드>`로 멈추면, 상장 목록에는 폐지일이 있는데 그 기간의 상장폐지 목록이 없는 것이다. 2번을 받아 넣는다.
+4. 기간이 길면 조회가 막힐 수 있어 2년 단위로 나눠 받는다.
+5. `delisting_missing_from_delisting_list:<종목코드>`로 멈추면, 상장 목록에 폐지일이 적힌 종목의 그 기간 상장폐지 목록이 빠진 경우다. 2번을 받아 넣는다.
 
 ### 4-3. 코스피 지수(KOSIS)
 1. 「증권·파생상품시장통계」 한국거래소 "코스피 지수(월,년)" 표(DT_343_2010_S0033).
@@ -223,8 +228,8 @@ DataGuide는 학교 IP(교내 네트워크)에서만 접속할 수 있는 유료
 | K-IFRS 개별 손익·현금흐름 | 3000908004 순이익, 3000906001 영업이익, 3000904001 매출액, 3000905001 매출원가, 3000909001 영업활동현금흐름 |
 | 시장 대표 업종(결산 연도별) | CP30900010 |
 
-업종(KSIC 현재 분류, CP10001394)과 수정주가수익률(S410007900)은 최종 계산에서 쓰지 않는다. 다만 위 점검 명령은 이 두 종류의
-파일이 없으면 "파일이 없습니다"라고 알린다. 그 두 건은 무시해도 된다.
+업종(KSIC 현재 분류, CP10001394)과 수정주가수익률(S410007900)은 최종 계산 밖의 자료다. 위 점검 명령이 이 두 종류에
+대해 "파일이 없습니다"라고 알리면 넘어가도 된다.
 
 받는 순서(지금 파일을 받은 설정이며, 받은 엑셀의 머리에 그대로 적혀 있다):
 
@@ -238,12 +243,12 @@ DataGuide는 학교 IP(교내 네트워크)에서만 접속할 수 있는 유료
    확인하고, 다르면 어느 회사·연도인지 알려 주고 멈춘다(6절).
 
 ### 4-5. DART 공시 목록
-API 키는 https://opendart.fss.or.kr 에서 발급받아 환경 변수 `OPENDART_API_KEY`로 준다(코드·설정 파일에 적지 않는다).
+API 키는 https://opendart.fss.or.kr 에서 발급받아 환경 변수 `OPENDART_API_KEY`로 준다(키는 환경 변수에만 둔다).
 프로젝트 루트의 `.env` 파일에 `OPENDART_API_KEY=<키>` 한 줄로 둬도 읽는다(`.env`는 Git 제외 대상).
 
 ```powershell
 $env:OPENDART_API_KEY = '<발급받은 키>'
-# 1) 목록 수집: 실행하면 바로 요청한다(이 명령에는 dry-run이 없음). 날짜는 접수일 기준, 2026년 1~6월 예시.
+# 1) 목록 수집: 실행하면 바로 요청한다. 날짜는 접수일 기준, 2026년 1~6월 예시.
 .\.venv\Scripts\python.exe -B -X utf8 -m src.preprocessing.dart_collect list --market-wide --start-date 20260101 --end-date 20260630
 # 2) 공통 표에 덧붙이기: 먼저 검사만, 그다음 --execute로 쓰기
 .\.venv\Scripts\python.exe -B -X utf8 -m src.preprocessing.dart_filings
@@ -255,21 +260,22 @@ $env:OPENDART_API_KEY = '<발급받은 키>'
 - 2)는 수집이 끝난 폴더만 읽는다. 기존 행 순서를 유지하고 새 공시만 뒤에 붙이며, 같은 접수번호의 회사·접수일이 다르면 멈춘다.
   쓰기 전 기존 표를 `data/interim/_backups/`에 복사한다. 같은 명령을 여러 번 돌려도 결과가 같다.
 
-## 5. 꾸러미에 들어 있는 것
+## 5. 제출 폴더에 들어 있는 것
 
-- 코드(`src/`), 설정(`config/`), 테스트(`tests/`), `requirements.txt`, 이 가이드.
-- 2000~2025 원자료: 교수님 CSV, marcap, KRX 목록, 코스피 지수, DataGuide 원본, EPU.
+- 코드(`src/`), 설정(`config/`), 테스트(`tests/`), `requirements.txt`, 이 가이드, 자료 목록 `data_manifest.csv`.
+- GPU 노트북 2개(`notebook/pipeline_colab.ipynb`, `final_model_gpu.ipynb`)와 GPU 시드 비교 결과(`outputs/gpu_seeds/`). README 8절.
+- 2000~2025 원자료: 제공 CSV, marcap, KRX 목록, 코스피 지수, DataGuide 원본, EPU.
 - DART: 공시 목록 표(`data/interim/dart_filings.parquet`)와 공시에서 뽑은 관측표(`data/interim/dart_equity_facts.parquet`).
-  계산은 공시 목록의 최초 접수일을 쓰고 원문은 열지 않는다(2026-11-30). 관측표는 어느 보고서의 값인지와 2010년 이전 연결 재무제표
+  계산은 공시 목록의 최초 접수일만 쓴다. 관측표는 어느 보고서의 값인지와 2010년 이전 연결 재무제표
   유무를 확인할 때만 쓴다.
 - 학습용 표(2000~2021, `data/interim/`, `data/processed/`)와 최종 표(`data/final/`). 학습용 표는 `--steps dev_tables`로, 최종 표는
   `final_tables` 단계로 원자료에서 다시 만들 수 있다.
-- 팀원이 만든 H2·H4 학습용 표(`data/processed/h2.parquet`, `h4_epu_current.parquet`). 파이프라인이 다시 만들지 않으므로 위 드라이브의
-  `data` 폴더에서 받은 그대로 둔다. 가설 검정, 모델 비교, 입력 선택, 튜닝, 검증 단계가 읽는다. H4는 최종 표 단계가 코드로 새로 계산한
+- H2·H4 학습용 표(`data/processed/h2.parquet`, `h4_epu_current.parquet`). 파이프라인 밖에서 만든 표라 제출 폴더의
+  `data/`에 받은 그대로 둔다. 가설 검정, 모델 비교, 입력 선택, 튜닝, 검증 단계가 읽는다. H4는 최종 표 단계가 코드로 새로 계산한
   값의 2021년까지 부분이 이 표와 같은지 확인하고, 다르면 멈춘다.
 - 보고서 그림 9개를 그리는 코드(`src/evaluation/report_figures.py`). 분석 단계(`analysis`)가 저장된 검증·예측 결과로
   `outputs/analysis/final/report_figures/`에 다시 그린다. 그림 번호와 파일 이름의 대응은 그 파일 첫 부분에 있다.
-- 팀원 실험 결과(`outputs/model_results/h2`, `h4`, `mlp`, `catboost`, `ebm`). 저장소에 들어 있고, `team_*` 단계가 학습 없이
+- 추가 실험 결과(`outputs/model_results/h2`, `h4`, `mlp`, `catboost`, `ebm`). 저장소에 들어 있고, `team_*` 단계가
   저장된 예측을 다시 채점해 월별 IC가 같은지와 형식(192개월, 공통 채점 표본의 달별 종목 수)을 확인한다.
 - 고정된 모델 파일과 기록(`models/final/`의 `.ubj`, `.json`, GPU로 학습). 최종 모델은 `xgb_pairwise__base_h1_h3_h4`.
   같은 설정을 CPU로 학습한 비교용 모델은 `models/final_cpu/`.
@@ -278,15 +284,15 @@ $env:OPENDART_API_KEY = '<발급받은 키>'
 
 다시 실행할 때 결과에 영향을 줄 수 있는 것만 적는다. 분석 방식의 한계는 보고서 5절에 있다.
 
-- **DataGuide 값은 받은 날 기준이다.** 나중에 정정된 값이 들어 있을 수 있다. 교수님 확인(2026-11): 나중에 고쳐진 재무 숫자는 누수가
-  아니다. 금액은 DataGuide 값을 그대로 쓰고, 쓰기 시작하는 날만 그 보고서의 DART 최초 접수일로 정한다. 같은 기간을 다른 날 다시
+- **DataGuide 값은 받은 날 기준이다.** 나중에 정정된 값이 들어 있을 수 있다. 금액은 DataGuide 값을 그대로 쓰고, 쓰기 시작하는 날은
+  그 보고서의 DART 최초 접수일로 정한다. 같은 기간을 다른 날 다시
   받으면 값이 조금 다를 수 있고, 그러면 과거 값 자동 확인이 멈추고 바뀐 열과 행 수를 알려 준다.
-- **배당 피처(dy)**는 실제 현금배당수익률이 아니라 수익률 차이로 추정한 배당 기여분이다: (교수님 CSV 배당 포함 수익률 − marcap 주가
+- **배당 피처(dy)**는 수익률 차이로 추정한 배당 기여분이다(현금배당수익률의 대리변수): (제공 CSV 배당 포함 수익률 − marcap 주가
   수익률) × 전월 말 시가총액을, t월까지 공시된 정기보고서의 가장 최근 보고 기간 끝까지 12개월 더해 t월 말 시가총액으로 나눈다.
-  "보고서가 공시되면 그 기간 배당 기여분을 안다"는 가정은 확인되지 않았다(2022~2025 표본만 대조, 학습 기간·정정 전후는 미확인).
+  "보고서가 공시되면 그 기간 배당 기여분을 안다"는 가정은 2022~2025 표본에서만 대조했다(학습 기간·정정 전후는 미확인).
   배당락일을 12월에서 다음 해 2~3월로 옮긴 회사는 전환기에 12개월 합이 0이 될 수 있다.
-- **EPU(t)**는 t월 기사로 만든 지수를 t월 피처로 쓴다(팀 결정). 지수 공표일은 확인하지 못해 t월 말에 이미 공개됐는지는 알 수 없다.
+- **EPU(t)**는 t월 기사로 만든 지수를 t월 피처로 쓴다. 지수 공표일 기록이 없어 t월 말 공개 여부는 미확인이다.
 - **업종**은 사업보고서 결산월까지의 시장 대표 업종 기록으로 정한다(없으면 그 전 기록, 그때까지 기록이 하나도 없으면 "모름"). 금융업과
-  모름은 재무 피처 6개(GP/A·CF/P 등)를 비운다. 현재 분류 하나뿐인 KSIC는 쓰지 않는다.
-- **월말 마지막 거래일**은 marcap 거래 기록에서 정한다(공식 휴장일 목록과 대조하지 않음).
-- **종목 범위**는 교수님 CSV의 1,086종목이다. 이 목록 밖의 KOSPI 종목은 예측하지 않는다.
+  모름은 재무 피처 6개(GP/A·CF/P 등)를 비운다. KSIC는 현재 분류 하나만 있어 판정에서 뺐다.
+- **월말 마지막 거래일**은 marcap 거래 기록으로만 정한다.
+- **종목 범위**는 제공 CSV의 1,086종목이다. 예측 대상도 이 목록 안의 적격 종목이다.
