@@ -236,7 +236,8 @@ H4 상호작용     = N(t) × Mom(i,t)
 - H2 정책점수와 H4 EPU의 시점 규칙은 2절에 있다.
 - 수익률 0과 결측은 원래 값 그대로 둔다. 기본 피처 표와 자기자본 표는 값이 비면 이유 열을 함께 남긴다.
 - 모델 입력은 매달 순위 [−1, 1]로 바꾼 뒤 빈 칸을 0(그 달 가운데 순위)으로 채운다. 시장 공통 4개와 H4 두 열은 값 그대로 넣는다.
-  학습과 예측 모두 그 달 적격이고 다음 달 수익률이 있는 모든 종목을 쓴다(제출 예측은 수익률이 아직 없는 마지막 달까지).
+  학습과 IC 계산은 그 달 적격이고 다음 달 수익률이 있는 종목을 쓴다. 제출 예측은 다음 달 수익률이 있는지와 관계없이 기준월에
+  적격인 종목 전체를 대상으로 한다(수익률이 아직 없는 마지막 달 포함).
   빈 칸 처리 4가지(0 채움, 빈 칸 그대로, 빈 칸 표시 열 추가, 평균 채움)는 `missing_fill` 단계에서 비교했다.
 - API 키는 코드·설정 파일 대신 환경 변수에 둔다(가이드 4-5절).
 
@@ -470,6 +471,10 @@ H3 감쇠계수 × Ridge λ)은 내부 검증 IC가 가장 높은 조합을 고�
     2010년 이전 연결 재무제표 유무를 확인할 때 쓴다.
   - `data/processed/h2.parquet`, `h4_epu_current.parquet`: H2·H4 학습용 표(만든 코드는 `src/h2`, `src/h4`). H4는 최종 표 단계가
     코드로 새로 계산한 값의 2021년까지가 이 표와 같은지 확인하고, 다르면 멈춘다.
+  - `src/h2/README_H2.md`, `src/h4/README.md`는 두 표를 처음 만들 때의 기록이다. 그 문서의 명령에는 예전 경로
+    (`data/processed/final/debt_hybrid/`, `data/raw/Korea_Overall_EPU.xlsx`, `h4_epu.parquet`)가 남아 있고, H2 표를 다시 만들 때
+    대조하는 예전 표(`data/processed/archive/h2_8features.parquet`)는 제출 폴더에 없다. 그래서 H2 표는 받은 그대로 쓰고,
+    H4는 최종 표 단계가 `data/raw/external_data/Korea_Overall_EPU.xlsx`로 다시 계산해 확인한다.
 - 실행 기록: `outputs/pipeline/<시각>/`(단계별 로그, 코드 해시), `outputs/final/run_summary.json`. 코드 해시는 `src/`의 `.py` 파일과
   `config/`의 `.yaml`·`.json` 파일 내용으로 계산한다(줄바꿈 차이는 무시). 제출 폴더에서 실행한 코드 해시가 `run_summary.json`과 같으면 같은 코드다.
 - 일부만 다시 만들기: 학습용 표는 `python -m src.run_pipeline --steps dev_tables --execute`, 초기 H1 분석 하나는
@@ -489,7 +494,7 @@ H2·H4, MLP·CatBoost·EBM 실험은 최종 모델과 같은 기준으로 채점
 ### 파이프라인에 추가 실험 넣기
 
 칸은 `config/pipeline.yaml`의 `team` 아래 5개다: `h2`, `h4`, `mlp`, `catboost`, `ebm`. 다른 실험은 같은 모양으로 한 줄을 더한다.
-다섯 칸 모두 명령과 결과가 들어 있다. 각 단계는 저장된 예측을 다시 채점해 아래 조건을 확인한다(결과 파일이 없으면 h4·mlp·catboost·ebm은 처음부터 학습한다).
+다섯 칸 모두 명령과 결과가 들어 있다. 각 단계는 저장된 예측을 다시 채점해 아래 조건을 확인한다(결과 폴더가 없거나 비어 있으면 h4·mlp·catboost·ebm은 처음부터 학습하고, 일부 파일만 있으면 멈춘다. h2는 결과 파일이 빠지면 건너뛴다. 가이드 3-0절).
 
 1. 코드를 `src/team/<폴더>/`에 두고 `python -m src.team.<폴더>.<모듈> ...` 한 줄로 실행되게 한다. 학습과 선택에는 2021년까지의 자료만 쓰고, 모델·설정은 검증(2006\~2021) IC로 고른다.
 2. 결과를 `outputs/model_results/<칸 이름>/monthly_ic.csv`에 저장한다(예: `outputs/model_results/mlp/monthly_ic.csv`). 파이프라인은 칸 이름 폴더를 읽는다. 열은 `target_month, model, input_set, n, ic`다. 통과 조건은 다섯 가지다.
