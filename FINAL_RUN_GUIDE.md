@@ -142,7 +142,17 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt    
 
 - EPU 지수 대체 비교(`epu_comparison`, 결과 `outputs/model_results/epu_comparison/`)는 학습하지 않는다. 저장된 월별 IC에서 두 지수의
   평균 IC·ICIR과 차이 검정(Newey–West 시차 4)을 다시 계산해 저장된 `summary.csv`·`comparison.csv`와 비교하고, 다르면 멈춘다.
-  다시 학습하는 코드와 조건은 `src/team/dan/epu_comparison/README.md`에 있다(BBD 원본 엑셀, 실험 당시 코드, GPU가 따로 필요).
+  제출 폴더로 확인할 수 있는 범위는 저장된 월별 IC에서 평균·검정을 다시 계산하는 데까지다. BBD 원본 엑셀과 BBD 조건의 종목별 예측은
+  제출 폴더에 없다. 처음부터 다시 학습하는 코드(`prepare.py`·`run.py`)와 조건은 `src/team/dan/epu_comparison/README.md`에 있고,
+  실험 때 받은 BBD 원본 엑셀(해시는 같은 폴더의 `experiment.json`), 실험 당시 코드(Git 저장소의 커밋 `c7edab3`을 따로 받은 폴더),
+  `xlrd`(엑셀 .xls 읽기, `.\.venv\Scripts\python.exe -m pip install xlrd`), GPU가 필요하다.
+  다시 학습한 뒤에는 `run.py` 결과 폴더의 `monthly_ic.csv`, `old_selections.csv`, `new_selections.csv`만 `outputs/model_results/epu_comparison/`에
+  옮기고, 그 폴더의 `summary.csv`·`comparison.csv`를 지운 뒤 아래 명령으로 다시 만든다. `run.py`가 쓰는 `summary.csv`·`comparison.json`은
+  이 단계가 읽는 형식과 다르다.
+
+```powershell
+.\.venv\Scripts\python.exe -B -X utf8 -m src.team.dan.epu_comparison.stats outputs/model_results/epu_comparison/monthly_ic.csv --output outputs/model_results/epu_comparison
+```
 
   추가 실험만 돌리려면 `--steps epu_comparison,team_h2,team_h4,team_mlp,team_catboost,team_ebm,summary`.
 
