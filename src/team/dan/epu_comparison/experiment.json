@@ -66,11 +66,17 @@
   "reference_files": {
     "predictions": {
       "path": "outputs/model_results/epu_comparison/reference_predictions.parquet",
-      "sha256": "0dcf7783901f6c95cbe09b269af7c787c3d345354e56ac42ba5c1cbb58ecd495"
+      "sha256": "0dcf7783901f6c95cbe09b269af7c787c3d345354e56ac42ba5c1cbb58ecd495",
+      "verified_equivalent_path": "outputs/model_results/jiun/20261202T044149_main_final_xgb_pairwise_basefeat/validation_predictions.parquet",
+      "equivalence_checked": "2026-12-11",
+      "equivalence": "identical_sha256_downloaded_from_existing_team_shared_drive"
     },
     "models": {
       "path": "outputs/model_results/epu_comparison/reference_models.pkl",
-      "sha256": "6b1e225e93c3e75de7a7f7e312e732c6f41a54234e52ef0435eb64ec9c809389"
+      "sha256": "6b1e225e93c3e75de7a7f7e312e732c6f41a54234e52ef0435eb64ec9c809389",
+      "verified_equivalent_path": "outputs/model_results/jiun/20261202T044149_main_final_xgb_pairwise_basefeat/models.pkl",
+      "equivalence_checked": "2026-12-11",
+      "equivalence": "identical_sha256_downloaded_from_existing_team_shared_drive"
     }
   }
 }

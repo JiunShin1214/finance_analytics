@@ -64,9 +64,13 @@ BBD 수집일은 **2026-12-07**, 실험 실행일은 2026-12-08이다.
 | `outputs/model_results/epu_comparison/reference_models.pkl` | 준비에 실제 사용한 팀 원본 기준 모형; 최종 입력의 16개만 선택해 사용 |
 
 기준 파일은 당시 내려받아 사용한 원본을 그대로 전달하며 두 SHA256을 `experiment.json`에 적었다.
-`outputs/model_results/jiun/20261202T044149_main_final_xgb_pairwise_basefeat/`의 파일이 같은지는
-해당 제출 파일을 확보하지 못해 경로명만으로 확정하지 않았다. 그 파일의 SHA256이 기록과 같으면
-인자로 직접 지정해도 된다. 다르면 전달한 기준 원본을 사용한다. pickle은 이 신뢰된 팀 원본만 읽는다.
+2026-12-11에 기존 팀 공유 Drive의
+`outputs/model_results/jiun/20261202T044149_main_final_xgb_pairwise_basefeat/`에서
+`validation_predictions.parquet`와 `models.pkl`을 직접 내려받아 비교했다.
+두 파일 모두 실제 사용한 기준 원본과 SHA256이 완전히 같았다. 따라서 이 jiun 폴더의 두 파일이 맞다.
+이미 제출 폴더에 있으면 같은 파일을 중복해서 둘 필요 없이 준비 명령의
+`--reference-predictions`와 `--reference-models`에 해당 경로를 지정하면 된다.
+`reference_*` 파일은 같은 원본의 별칭 사본이다. pickle은 이 신뢰된 팀 원본만 읽는다.
 
 저장소 루트에서 실행한다. Git 이력이 없는 제출 ZIP에서도 실행할 수 있다.
 예전 커밋을 별도 체크아웃할 필요는 없다. 입력 해시와 고정 모델 설정을 먼저 검사하고,
