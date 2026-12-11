@@ -6,6 +6,7 @@ import json
 import pickle
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 if __package__:
@@ -80,8 +81,17 @@ def main() -> None:
     h4["epu_month"] = h4.base_month
     h4.to_parquet(ROOT / "h4_epu_bbd.parquet", index=False)
     cfg_new = json.loads(json.dumps(config))
-    cfg_new["PATHS"]["h4"] = str(ROOT / "h4_epu_bbd.parquet")
-    prep_new = bmr.prepare(REPO, cfg_new, "boosting", input_transform="rank", h3_grid=grid)
+    # The shared loader permits only relative data/ paths. Use a dedicated
+    # temporary input without replacing the team's original H4 parquet.
+    temporary_root = (REPO / "data/processed").resolve()
+    with tempfile.TemporaryDirectory(prefix="epu_comparison_", dir=temporary_root) as directory:
+        temporary = Path(directory).resolve()
+        if not temporary.is_relative_to(temporary_root):
+            raise ValueError("Temporary H4 path escaped data/processed")
+        bbd_input = temporary / "h4_epu_bbd.parquet"
+        h4.to_parquet(bbd_input, index=False)
+        cfg_new["PATHS"]["h4"] = bbd_input.relative_to(REPO).as_posix()
+        prep_new = bmr.prepare(REPO, cfg_new, "boosting", input_transform="rank", h3_grid=grid)
     changed = ["x_epu_raw", "x_h4_interaction"]
     pd.testing.assert_frame_equal(
         prep["data"].drop(columns=changed), prep_new["data"].drop(columns=changed)
