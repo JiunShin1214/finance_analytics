@@ -66,6 +66,7 @@ py -3.12 -m venv .venv
 - Linux·Colab 터미널·GPU 서버: `.\.venv\Scripts\python.exe` 대신 `.venv/bin/python`(Colab은 `python`)을 쓴다. 나머지 명령은 같다.
 - 장치: `--device cuda`(기본) 또는 `cpu`. LightGBM·선형은 항상 CPU다. GPU를 쓸 수 없는 환경에서 `cuda`를 주면 학습 단계에서 멈추고 `--device cpu`를 안내한다.
   `requirements.txt`의 XGBoost 3.4.1은 CUDA 13용이라 NVIDIA 드라이버 580 이상이 필요하다. 드라이버가 낮으면 `--device cpu`를 쓴다.
+  MLP를 처음부터 학습할 때도 `--device`를 따른다. Windows의 torch는 CPU 빌드라 `--device cpu`로 돌리거나 CUDA 빌드를 설치한다(가이드 2-2절).
   장치·GPU 종류·운영체제가 다르면 다시 학습한 모델이 조금 다를 수 있고, 얼마나 다른지 출력한다. 예측은 언제나 저장된 모델로 한다.
 - 제출 모델(GPU)을 다시 학습하는 것은 `--preset reproduce`(기본 cuda), 모델 선정 표(CPU)를 다시 만드는 것은 `--preset selection --run <새 이름> --device cpu`다.
   저장된 선정 결과(`outputs/tuning/final`)와 다른 장치로 같은 이름의 models·inputs·tuning을 실행하면 덮어쓰기 전에 멈춘다.
@@ -370,6 +371,7 @@ H3 감쇠계수 × Ridge λ)은 내부 검증 IC가 가장 높은 조합을 고�
 ## 8. 개발 환경과 실행 방법
 
 - Python 3.12.10. 패키지는 `requirements.txt`에 버전을 고정했다. MLP·CatBoost·EBM·H2 실험용 패키지(torch·catboost·interpret-core·statsmodels)도 함께 설치된다.
+- 새 Windows PC에는 Microsoft Visual C++ 재배포 가능 패키지(x64, https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)도 설치한다. XGBoost가 이 패키지의 DLL을 쓴다(가이드 2절).
 - 명령은 Windows PowerShell 기준이고 프로젝트 폴더에서 실행한다. Linux·Colab 터미널은 가이드 2-2절.
 - 실행은 0절의 `python -m src.run_pipeline` 하나다. 이 명령이 `config/pipeline.yaml`의 단계를 차례로 부른다. 옵션 뜻과 단계 표는 가이드 3-0절.
 - `src/pipeline.py`(`--stage <단계>`)는 1단계 `dev_tables`가 학습용 표를 만들 때 부르는 하위 명령(`ingest`, `features`, `base-features`)과
@@ -394,7 +396,8 @@ H3 감쇠계수 × Ridge λ)은 내부 검증 IC가 가장 높은 조합을 고�
 | `notebook/pipeline_colab.ipynb` | XGBoost를 학습하는 파이프라인 단계(contribution·validation·train·predict·robustness)와 누수 점검(정답 섞기·한 달 늦추기, 학습·검증·테스트 분리)을 GPU로 돌리고, 다시 학습해 저장된 모델과 같은지 본다. 제출 모델 `models/final`을 만든 노트북이다. T4에서 약 2시간 10분 | PC는 받은 폴더의 `outputs/`·`models/`, Colab은 내 드라이브 `FDI_Final_Team05_colab/` |
 | `notebook/final_model_gpu.ipynb` | 최종 설정에서 L2(0·1) × 트리마다 쓰는 입력 비율(100%·50%)을 시드 10개로 비교하고, GPU 최종 학습 결과를 CPU 모델과 비교한다 | 제출한 결과는 `outputs/gpu_seeds/`, 다시 돌리면 `outputs/gpu_seeds_rerun/` |
 
-- PC: 가상환경에 노트북 도구를 더 설치한다(브라우저로 열면 `pip install jupyterlab`, VS Code는 `pip install ipykernel`). NVIDIA 드라이버가
+- PC: 가상환경에 노트북 도구를 더 설치한다. 브라우저로 열면 `.\.venv\Scripts\python.exe -m pip install jupyterlab`,
+  VS Code는 `.\.venv\Scripts\python.exe -m pip install ipykernel` 뒤 노트북 커널을 `.venv`로 고른다. NVIDIA 드라이버가
   580 이상인지 확인하고(`nvidia-smi`의 CUDA Version 13 이상), 받은 폴더의 `notebook/`에서 연다. 받은 폴더에서 그대로 실행된다.
 - Colab: 제출 폴더를 내 드라이브에 바로가기로 추가하고 노트북 1번 칸의 `PROJECT` 경로를 맞춘다. 런타임 유형은 T4 GPU. 결과가 내 드라이브에
   남아 세션이 끊겨도 다시 실행하면 끝난 부분부터 이어 간다. `pipeline_colab`의 결과는 받은 폴더의 `outputs/`·`models/`에 넣고 나머지 CPU 단계(분석 등)를 PC에서 돌린다.

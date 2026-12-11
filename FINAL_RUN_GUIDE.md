@@ -13,6 +13,9 @@
 - Python 3.12.10, 패키지는 `requirements.txt`(버전 고정). 추가 실험용 패키지(torch·catboost·interpret-core는 MLP·CatBoost·EBM을
   처음부터 학습할 때, statsmodels는 H2 실험 재채점에)도 함께 설치된다.
 - Windows PowerShell 기준 명령. 프로젝트 루트에서 실행한다. Linux·Colab 터미널·GPU 서버에서는 2-2를 본다.
+- 새 Windows PC에서는 먼저 python.org의 Python 3.12.10 Windows 64비트 설치본과 Microsoft Visual C++ 재배포 가능 패키지(x64,
+  https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)를 설치한다. XGBoost는 이 패키지의 DLL을 쓰므로(XGBoost 설치 안내), 없으면 패키지를 설치한 뒤에도
+  XGBoost를 불러올 때 멈출 수 있다.
 
 ```powershell
 python -m venv .venv
@@ -36,6 +39,15 @@ python -m venv .venv
 - GPU를 쓸 수 없는 환경에서 `cuda`를 주면 학습 단계에서 멈춘다(XGBoost 기본 동작은 경고 뒤 CPU 학습이라 따로 멈추게 했다). `--device cpu`를 붙여 다시 실행한다.
 - `requirements.txt`의 XGBoost 3.4.1은 CUDA 13용이다. NVIDIA 드라이버 580 이상이 필요하다(`nvidia-smi`의 CUDA Version이 13 이상).
   드라이버를 올릴 수 없으면 `--device cpu`를 쓴다.
+- MLP를 처음부터 학습할 때(`team_mlp`의 결과 폴더가 없거나 비어 있을 때)도 `--device`를 따른다. Windows에서 `requirements.txt`로 설치한
+  torch는 CPU 빌드(2.14.1+cpu)라서 기본값 `cuda`로는 학습 전에 멈춘다. CPU로 학습하려면 MLP만 따로
+  `--steps team_mlp,summary --device cpu`로 돌린다. GPU로 학습하려면 CUDA 빌드(저장된 MLP 결과를 만든 빌드, NVIDIA 드라이버 580 이상)를 설치한다.
+  저장된 MLP 결과를 다시 채점하는 것과 최종 XGBoost 예측은 CPU 빌드로 그대로 실행된다.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu130
+```
+
 - Linux·GPU 서버·Colab 터미널:
 
 ```bash
@@ -125,7 +137,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt    
   |---|---|---|
   | 필요한 결과 파일이 모두 있음 | 저장된 예측을 다시 채점 | 저장된 결과를 다시 계산해 대조 |
   | 일부 파일만 있음 | 학습하지 않고 멈춘다. 받은 폴더를 다시 확인한다 | 입력 없음으로 건너뛴다 |
-  | 폴더가 없거나 비어 있음 | 처음부터 다시 학습한다(쓰는 torch·catboost·interpret도 `requirements.txt`에 있음) | 입력 없음으로 건너뛴다(다시 학습하지 않음) |
+  | 폴더가 없거나 비어 있음 | 처음부터 다시 학습한다(쓰는 torch·catboost·interpret도 `requirements.txt`에 있음. MLP 장치는 2-2) | 입력 없음으로 건너뛴다(다시 학습하지 않음) |
 
   추가 실험만 돌리려면 `--steps team_h2,team_h4,team_mlp,team_catboost,team_ebm,summary`.
 
