@@ -30,7 +30,7 @@ def prepare_data(root):
         ["stock_id", "base_month"],
     ]
     epu = align_epu_to_base_month(
-        load_epu_index(root / "data/raw/Korea_Overall_EPU.xlsx")
+        load_epu_index(root / "data/raw/external_data/Korea_Overall_EPU.xlsx")
     )
     f = calculate_h4_epu_features(mom, keys, epu)
     f["score"] = f.h4_interaction.where(f.h4_available)
@@ -167,7 +167,7 @@ def build_run_metadata(root, checks, delta_hac):
     files = [
         "data/processed/mom.parquet",
         "data/interim/panel.parquet",
-        "data/raw/Korea_Overall_EPU.xlsx",
+        "data/raw/external_data/Korea_Overall_EPU.xlsx",
         "src/h4/evaluation/feature_rank.py",
         "src/h4/evaluation/rank_snapshot.py",
         "src/h4/features/epu.py",

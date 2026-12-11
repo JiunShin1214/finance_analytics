@@ -51,7 +51,7 @@ def main(root=Path.cwd()):
         ["stock_id", "base_month"],
     ]
     epu = align_epu_to_base_month(
-        load_epu_index(root / "data/raw/Korea_Overall_EPU.xlsx")
+        load_epu_index(root / "data/raw/external_data/Korea_Overall_EPU.xlsx")
     )
     data = calculate_h4_epu_features(mom, keys, epu)
     data["target_month"] = (pd.PeriodIndex(data.base_month, freq="M") + 1).astype(str)
@@ -147,7 +147,7 @@ def main(root=Path.cwd()):
     files = [
         "data/processed/mom.parquet",
         "data/interim/panel.parquet",
-        "data/raw/Korea_Overall_EPU.xlsx",
+        "data/raw/external_data/Korea_Overall_EPU.xlsx",
         "src/h4/features/epu.py",
         "src/h4/analysis/standalone_rank.py",
     ]

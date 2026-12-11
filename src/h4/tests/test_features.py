@@ -60,10 +60,10 @@ class H4Tests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as folder:
             root = Path(folder)
-            (root / "data/raw").mkdir(parents=True)
+            (root / "data/raw/external_data").mkdir(parents=True)
             (root / "data/processed").mkdir(parents=True)
             mom.to_parquet(root / "data/processed/mom.parquet", index=False)
-            (root / "data/raw/Korea_Overall_EPU.xlsx").write_bytes(b"fixture")
+            (root / "data/raw/external_data/Korea_Overall_EPU.xlsx").write_bytes(b"fixture")
             with patch("src.h4.preprocessing.export.load_epu_index", return_value=epu):
                 manifest = export(root)
             f = pd.read_parquet(root / OUTPUT)

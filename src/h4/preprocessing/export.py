@@ -34,7 +34,7 @@ def export(root=Path.cwd()):
     mom["mom"] = mom["mom"].where(mom.mom_available.eq(True))
     keys = mom.loc[mom.eligible.eq(True), ["stock_id", "base_month"]]
     epu = align_epu_to_base_month(
-        load_epu_index(root / "data/raw/Korea_Overall_EPU.xlsx")
+        load_epu_index(root / "data/raw/external_data/Korea_Overall_EPU.xlsx")
     )
     result = calculate_h4_epu_features(mom, keys, epu)
     result = result.sort_values(["base_month", "stock_id"]).reset_index(drop=True)
@@ -63,7 +63,7 @@ def export(root=Path.cwd()):
             p: hashlib.sha256((root / p).read_bytes()).hexdigest()
             for p in [
                 "data/processed/mom.parquet",
-                "data/raw/Korea_Overall_EPU.xlsx",
+                "data/raw/external_data/Korea_Overall_EPU.xlsx",
                 OUTPUT,
             ]
         },

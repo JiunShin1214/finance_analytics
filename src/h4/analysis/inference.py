@@ -47,7 +47,7 @@ def prepare(root, price_floor=1000):
         ["stock_id", "base_month"],
     ]
     epu = align_epu_to_base_month(
-        load_epu_index(root / "data/raw/Korea_Overall_EPU.xlsx")
+        load_epu_index(root / "data/raw/external_data/Korea_Overall_EPU.xlsx")
     )
     data = calculate_h4_epu_features(mom, keys, epu)
     base = panel.rename(columns={"month": "base_month"})
@@ -154,6 +154,16 @@ def inference(data, winsor=True):
     return pd.DataFrame(results), monthly
 
 
+def git_head(root):
+    """Commit of the run, or None outside a Git checkout (e.g. the submission folder)."""
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=root, text=True, stderr=subprocess.DEVNULL
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path.cwd())
@@ -178,7 +188,7 @@ def main():
         for p in [
             "data/processed/mom.parquet",
             "data/interim/panel.parquet",
-            "data/raw/Korea_Overall_EPU.xlsx",
+            "data/raw/external_data/Korea_Overall_EPU.xlsx",
             "src/h4/features/epu.py",
             "src/h4/analysis/inference.py",
         ]
@@ -191,9 +201,7 @@ def main():
         timezone="Asia/Seoul",
         counts=counts,
         hashes=hashes,
-        git_head=subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=root, text=True
-        ).strip(),
+        git_head=git_head(root),
         versions={
             p: importlib.metadata.version(p)
             for p in ["pandas", "numpy", "scipy", "statsmodels", "pyarrow"]

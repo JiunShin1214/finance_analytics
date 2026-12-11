@@ -257,8 +257,9 @@ def dividend_contribution(total_ret: pd.DataFrame, price_ret: pd.DataFrame, cap:
 def latest_report_end(months, stocks, reports: pd.DataFrame) -> pd.DataFrame:
     """기준월 t(행) × 종목: t월까지 공시된 정기보고서(분기·반기·사업) 중 가장 최근 보고 기간 끝 달 E(Period 서수, 없으면 결측).
     배당이 있었는지와 무관하게 E가 갱신된다(무배당 보고서 포함). 공시월(DART 접수일, P4)이 없는 보고서는 쓰지 않는다.
-    가정(미검증): E의 보고서가 공시됐으면 E까지의 배당 기여분을 안다고 본다. 배당액이 실제로 그 보고서에 있는지는
-    2022~2025 표본에서만 대조했고(outputs/run_id/DIVIDEND_CHECK), 학습 기간과 정정 전후 값은 확인하지 못했다."""
+    가정: E의 보고서가 공시됐으면 E까지의 배당 기여분을 안다고 본다. 2022~2025 정기보고서 93건 원문과 대조해 92건에서
+    배당액이 그 보고서에 있었다. 대조에 쓴 추정 금액은 2022~2025 제공 CSV 수익률로 계산했고, 모델 선택에는 쓰지 않았다.
+    학습 기간과 정정 전후 값은 확인하지 못했다."""
     t = pd.PeriodIndex(months, freq='M').asi8
     out = np.full((len(t), len(stocks)), np.nan)
     r = reports[reports.stock_code.isin(set(stocks)) & reports.month.notna() & reports.available_month.notna()]

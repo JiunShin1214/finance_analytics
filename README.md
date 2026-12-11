@@ -487,6 +487,9 @@ H3 감쇠계수 × Ridge λ)은 내부 검증 IC가 가장 높은 조합을 고�
     (`data/processed/final/debt_hybrid/`, `data/raw/Korea_Overall_EPU.xlsx`, `h4_epu.parquet`)가 남아 있고, H2 표를 다시 만들 때
     대조하는 예전 표(`data/processed/archive/h2_8features.parquet`)는 제출 폴더에 없다. 그래서 H2 표는 받은 그대로 쓰고,
     H4는 최종 표 단계가 `data/raw/external_data/Korea_Overall_EPU.xlsx`로 다시 계산해 확인한다.
+  - H4 노트북 2개(`notebook/h4/`)가 부르는 `src/h4` 분석 코드는 지금 경로의 EPU 원자료를 읽어 제출 폴더에서 그대로 돈다.
+    `src/h4/preprocessing/export.py`와 `src/h4/evaluation/ridge.py`는 처음 만든 표(`h4_epu.parquet`, 기준월 t에 EPU(t−1))용 코드로,
+    지금 H4 표(`h4_epu_current.parquet`, EPU(t))와 정의가 달라 그대로 두었다. `notebook/h4/docs/`의 경로도 처음 만들 때 기록이다.
 - 실행 기록: `outputs/pipeline/<시각>/`(단계별 로그, 코드 해시), `outputs/final/run_summary.json`. 코드 해시는 `src/`의 `.py` 파일과
   `config/`의 `.yaml`·`.json` 파일 내용으로 계산한다(줄바꿈 차이는 무시). 제출 폴더에서 실행한 코드 해시가 `run_summary.json`과 같으면 같은 코드다.
 - 일부만 다시 만들기: 학습용 표는 `python -m src.run_pipeline --steps dev_tables --execute`, 초기 H1 분석 하나는
