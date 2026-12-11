@@ -78,7 +78,8 @@ py -3.12 -m venv .venv
 - 옵션의 뜻(`--preset`·`--steps`·`--all`은 고르기, `--skip`은 빼기, `--execute`가 없으면 확인만)과 단계 이름 표는 실행 가이드 3-0절에 있다.
   `src/pipeline.py`는 1단계가 학습용 표를 만들 때 부르는 하위 명령이다.
 - 필요한 입력이 없는 단계는 이유를 적고 건너뛴다. 실패하면 멈추고 로그 위치를 알려 준다. 기록은 `outputs/pipeline/<시각>/`.
-- 추가 실험 결과(`outputs/model_results/h2`, `h4`, `mlp`, `catboost`, `ebm`)는 저장소에 있고, `team_*` 단계가 저장된 예측을 다시 채점해 형식을 확인한다.
+- 추가 실험 결과(`outputs/model_results/h2`, `h4`, `mlp`, `catboost`, `ebm`, `epu_comparison`)는 저장소에 있고, `team_*` 단계가 저장된 예측을 다시 채점해 형식을 확인한다.
+  `epu_comparison` 단계는 EPU 지수 대체 비교의 요약·검정을 저장된 월별 IC로 다시 계산해 같은지 확인한다.
 - `data/`·`models/`와 `outputs/`의 큰 결과는 용량 때문에 Git 대신 제출 폴더에 둔다. 원자료, 공시 표 2개
   (`data/interim/dart_filings.parquet`, `dart_equity_facts.parquet`), H2·H4 학습용 표(`data/processed/h2.parquet`,
   `h4_epu_current.parquet`)는 받은 그대로 읽는 입력이다(11절). 계산은 DART 원문 대신 공시 표 2개를 읽는다.
@@ -322,7 +323,7 @@ H3 감쇠계수 × Ridge λ)은 내부 검증 IC가 가장 높은 조합을 고�
 │   ├── models/                # 선형(OLS·Ridge·Huber), 부스팅(XGBoost·LightGBM), 공통 입력·출력
 │   ├── evaluation/            # 16 Fold 검증, 모델 비교·튜닝, 가설 검정, 성과 분석·그림, 누수 점검
 │   ├── h2/, h4/               # H2·H4 자료 수집, 학습용 표 만들기, 실험
-│   └── team/dan/              # MLP·CatBoost·EBM 실험
+│   └── team/dan/              # MLP·CatBoost·EBM 실험, EPU 지수 대체 비교(epu_comparison/)
 ├── tests/                     # 단위 테스트(8절)
 ├── notebook/
 │   ├── pipeline_colab.ipynb   # XGBoost 학습 단계를 GPU로(8절)
@@ -340,7 +341,7 @@ H3 감쇠계수 × Ridge λ)은 내부 검증 IC가 가장 높은 조합을 고�
 └── outputs/
     ├── final/                 # predict/<시각>/ 예측 파일, run_summary.json
     ├── tuning/final/          # 모델 비교·입력 선택·튜닝·가설별 기여·학습 창 결과
-    ├── model_results/         # jiun/ = 최종 설정의 16 Fold 검증(GPU·CPU), h2·h4·mlp·catboost·ebm = 추가 실험
+    ├── model_results/         # jiun/ = 최종 설정의 16 Fold 검증(GPU·CPU), h2·h4·mlp·catboost·ebm·epu_comparison = 추가 실험
     ├── analysis/final/        # 결측 비교, 성과 분석, 보고서 그림, 강건성, 누수 점검
     ├── gpu_seeds/             # GPU 시드 10개 비교 결과
     └── pipeline/<시각>/       # 실행할 때마다 생기는 단계별 로그
@@ -416,6 +417,7 @@ H3 감쇠계수 × Ridge λ)은 내부 검증 IC가 가장 높은 조합을 고�
 | `outputs/final/predict/<시각>/` | `predict` | `predictions_self_test.csv`, `predictions.csv`(2026-01\~06이 모두 있을 때, 일부만 있으면 `predictions_partial.csv`), `run.json`. 예측 파일은 맨 위에도 복사한다 |
 | `outputs/analysis/<실행 이름>/` | `missing_fill`·`analysis`·`robustness`·`leak_checks`·`leak_truncation` | 결측 비교, 성과 분석, 보고서 그림, 강건성, 누수 점검 |
 | `data_manifest.csv` | `manifest` | 자료 목록 |
+| `outputs/model_results/epu_comparison/` | `epu_comparison` | EPU 지수 대체 비교의 월별 IC·요약·차이 검정. 다시 계산해 같은지만 확인하고 파일은 그대로 둔다 |
 | `outputs/final/run_summary.json` | `summary` | 실행 요약 |
 | `outputs/pipeline/<시각>/` | 실행할 때마다 | 단계별 로그, 코드 해시 |
 
@@ -427,7 +429,7 @@ H3 감쇠계수 × Ridge λ)은 내부 검증 IC가 가장 높은 조합을 고�
 - 2026년 자료: 첫 달, 빠진 달, 종목 목록, 코스피 지수·EPU의 마지막 달을 확인하고, 어긋나면 멈춘다(가이드 4절).
 - 예측: 모델 파일 해시가 기록과 다르면 멈춘다. 저장 전에 중복, 점수가 유한한지, 적격 종목 전부, 목표월 = 기준월 + 1을 검사한다.
 - 학습: `train`은 저장된 `models/final/`과 비교만 하고 파일은 그대로 둔다. 저장된 선정 결과와 다른 장치로 같은 실행 이름의 선정 단계를 돌리면 덮어쓰기 전에 멈춘다.
-- 추가 실험: `team_*` 단계가 192개월, 공통 채점 표본의 달별 종목 수, IC 범위를 확인한다(12절).
+- 추가 실험: `team_*` 단계가 192개월, 공통 채점 표본의 달별 종목 수, IC 범위를 확인한다(12절). `epu_comparison`은 다시 계산한 요약·검정이 저장된 결과와 다르면 멈춘다.
 
 ## 10. 재현과 미래 정보 차단 확인
 
@@ -485,7 +487,7 @@ H3 감쇠계수 × Ridge λ)은 내부 검증 IC가 가장 높은 조합을 고�
 
 ## 12. 추가 실험과 결과 형식
 
-H2·H4, MLP·CatBoost·EBM 실험은 최종 모델과 같은 기준으로 채점한다. 모델·피처·하이퍼파라미터·학습 기간은 실험마다 정하고, 아래 네 가지를 함께 지킨다.
+H2·H4, MLP·CatBoost·EBM, EPU 지수 대체 비교 실험은 최종 모델과 같은 기준으로 채점한다. 모델·피처·하이퍼파라미터·학습 기간은 실험마다 정하고, 아래 네 가지를 함께 지킨다.
 
 1. **기간**: 모델과 설정은 2021년까지의 자료로 고른다. 2022\~2025년 파일(`data/raw/test_2022_2025__*.csv`)은 개발 파일과 같은 폴더에 있으므로 `data/`를 폴더째 읽거나 검색·복사할 때 이 파일을 빼고 다룬다.
 2. **시간 순서**: 어떤 해를 예측하는 모델은 그 전 해까지의 자료로 학습하고 하이퍼파라미터를 고른다. 다음 달 수익률은 행을 당기는 `shift` 대신 달력 기준 다음 달로 붙인다.
@@ -497,6 +499,7 @@ H2·H4, MLP·CatBoost·EBM 실험은 최종 모델과 같은 기준으로 채점
 ### 파이프라인에 추가 실험 넣기
 
 칸은 `config/pipeline.yaml`의 `team` 아래 5개다: `h2`, `h4`, `mlp`, `catboost`, `ebm`. 다른 실험은 같은 모양으로 한 줄을 더한다.
+EPU 지수 대체 비교는 결과 표가 모델·입력 대신 기존·새 지수 열로 되어 있어 `team` 칸 대신 별도 단계 `epu_comparison`으로 넣었다.
 다섯 칸 모두 명령과 결과가 들어 있다. 각 단계는 저장된 예측을 다시 채점해 아래 조건을 확인한다(결과 폴더가 없거나 비어 있으면 h4·mlp·catboost·ebm은 처음부터 학습하고, 일부 파일만 있으면 멈춘다. h2는 결과 파일이 빠지면 건너뛴다. 가이드 3-0절).
 
 1. 코드를 `src/team/<폴더>/`에 두고 `python -m src.team.<폴더>.<모듈> ...` 한 줄로 실행되게 한다. 학습과 선택에는 2021년까지의 자료만 쓰고, 모델·설정은 검증(2006\~2021) IC로 고른다.

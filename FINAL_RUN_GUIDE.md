@@ -100,6 +100,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt    
 | 15 | `leak_checks` | 누수 점검: 재무 시작일, 학습·검증·테스트 분리, 정답 섞기·한 달 늦추기 | 90분 | 씀 |
 | 16 | `leak_truncation` | 기준월 뒤 자료를 지우고 표를 다시 만들어 값이 같은지(3개 기준월) | 115분 | 씀 |
 | 17 | `manifest` | 자료 목록 `data_manifest.csv` | 1분 | 씀 |
+| | `epu_comparison` | 추가 실험: EPU 지수 대체 비교(Cho–Kim 대신 BBD). 저장된 월별 IC로 평균·검정을 다시 계산해 같은지 확인(다르면 멈춤) | 1분 | |
 | | `team_h2`, `team_h4`, `team_mlp`, `team_catboost`, `team_ebm` | 추가 실험(H2·H4·MLP·CatBoost·EBM): 저장된 결과를 다시 채점해 맞는지 확인 | | |
 | 18 | `summary` | 실행 요약 `outputs/final/run_summary.json` | 1분 | 씀 |
 
@@ -139,7 +140,11 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt    
   | 일부 파일만 있음 | 학습하지 않고 멈춘다. 받은 폴더를 다시 확인한다 | 입력 없음으로 건너뛴다 |
   | 폴더가 없거나 비어 있음 | 처음부터 다시 학습한다(쓰는 torch·catboost·interpret도 `requirements.txt`에 있음. MLP 장치는 2-2) | 입력 없음으로 건너뛴다(다시 학습하지 않음) |
 
-  추가 실험만 돌리려면 `--steps team_h2,team_h4,team_mlp,team_catboost,team_ebm,summary`.
+- EPU 지수 대체 비교(`epu_comparison`, 결과 `outputs/model_results/epu_comparison/`)는 학습하지 않는다. 저장된 월별 IC에서 두 지수의
+  평균 IC·ICIR과 차이 검정(Newey–West 시차 4)을 다시 계산해 저장된 `summary.csv`·`comparison.csv`와 비교하고, 다르면 멈춘다.
+  다시 학습하는 코드와 조건은 `src/team/dan/epu_comparison/README.md`에 있다(BBD 원본 엑셀, 실험 당시 코드, GPU가 따로 필요).
+
+  추가 실험만 돌리려면 `--steps epu_comparison,team_h2,team_h4,team_mlp,team_catboost,team_ebm,summary`.
 
 ### 3-1. 최종 표와 예측
 
@@ -300,8 +305,9 @@ $env:OPENDART_API_KEY = '<발급받은 키>'
   값의 2021년까지 부분이 이 표와 같은지 확인하고, 다르면 멈춘다.
 - 보고서 그림 9개를 그리는 코드(`src/evaluation/report_figures.py`). 분석 단계(`analysis`)가 저장된 검증·예측 결과로
   `outputs/analysis/final/report_figures/`에 다시 그린다. 그림 번호와 파일 이름의 대응은 그 파일 첫 부분에 있다.
-- 추가 실험 결과(`outputs/model_results/h2`, `h4`, `mlp`, `catboost`, `ebm`). 저장소에 들어 있고, `team_*` 단계가
+- 추가 실험 결과(`outputs/model_results/h2`, `h4`, `mlp`, `catboost`, `ebm`, `epu_comparison`). 저장소에 들어 있고, `team_*` 단계가
   저장된 예측을 다시 채점해 월별 IC가 같은지와 형식(192개월, 공통 채점 표본의 달별 종목 수)을 확인한다.
+  `epu_comparison` 단계는 EPU 지수 대체 비교의 요약·검정을 다시 계산해 같은지 본다.
 - 고정된 모델 파일과 기록(`models/final/`의 `.ubj`, `.json`, GPU로 학습). 최종 모델은 `xgb_pairwise__base_h1_h3_h4`.
   같은 설정을 CPU로 학습한 비교용 모델은 `models/final_cpu/`.
 

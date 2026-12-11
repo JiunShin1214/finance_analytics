@@ -35,7 +35,7 @@ class SpecTests(unittest.TestCase):
         names = [s['name'] for s in spec['steps'] if not s['name'].startswith('team_')]
         self.assertEqual(names, ['dev_tables', 'hypothesis', 'models', 'inputs', 'tuning', 'contribution', 'select', 'missing_fill', 'validation',
                                  'final_tables', 'train', 'predict', 'analysis', 'robustness', 'leak_checks', 'leak_truncation', 'manifest',
-                                 'summary'])
+                                 'epu_comparison', 'summary'])
         for s in spec['steps']:
             for c in s['commands']:
                 self.assertTrue((rp.ROOT / (c.split()[0].replace('.', '/') + '.py')).is_file(), c)
