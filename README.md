@@ -419,6 +419,7 @@ H3 감쇠계수 × Ridge λ)은 내부 검증 IC가 가장 높은 조합을 고�
 | `models/final/` | `train` | 최종 모델(`.ubj`)과 기록(`.json`: 설정, 학습 기간, 입력 표·모델 해시) |
 | `outputs/final/predict/<시각>/` | `predict` | `predictions_self_test.csv`, `predictions.csv`(2026-01\~06이 모두 있을 때, 일부만 있으면 `predictions_partial.csv`), `run.json`. 예측 파일은 맨 위에도 복사한다 |
 | `outputs/analysis/<실행 이름>/` | `missing_fill`·`analysis`·`robustness`·`leak_checks`·`leak_truncation` | 결측 비교, 성과 분석, 보고서 그림, 강건성, 누수 점검 |
+| `outputs/analysis/dividend_check/compare_93.csv` | 파이프라인 밖(2026-11-29 원문 대조) | 배당 피처 가정 대조(가이드 6절): 2022~2025 정기보고서 93건의 접수번호(`rcept_no`), 추정 주당 배당(`implied_dps_monthend`), 보고서 금액과 위치, 확인 결과(`disclosure`). `original_path`는 대조한 PC의 원문 위치이고, 원문은 접수번호로 DART에서 연다 |
 | `data_manifest.csv` | `manifest` | 자료 목록 |
 | `outputs/model_results/epu_comparison/` | `epu_comparison` | EPU 지수 대체 비교의 두 조건 예측, 월별 IC·요약·차이 검정, 다시 학습에 쓰는 기준 예측·모형. 다시 채점·계산해 같은지만 확인하고 파일은 그대로 둔다 |
 | `outputs/final/run_summary.json` | `summary` | 실행 요약 |
