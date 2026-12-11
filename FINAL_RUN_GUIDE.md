@@ -45,7 +45,7 @@ python -m venv .venv
   저장된 MLP 결과를 다시 채점하는 것과 최종 XGBoost 예측은 CPU 빌드로 그대로 실행된다.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu130
+.\.venv\Scripts\python.exe -m pip install "torch==2.14.1+cu130" --index-url https://download.pytorch.org/whl/cu130
 ```
 
 - Linux·GPU 서버·Colab 터미널:
