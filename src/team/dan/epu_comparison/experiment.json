@@ -56,8 +56,21 @@
   "hardware": "Tesla T4",
   "environment": {
     "python": "3.12.10",
-    "xgboost": "3.4.1"
+    "xgboost": "3.4.1",
+    "xlrd": "2.0.2"
   },
   "scope": "2006-2021 development validation; no final-test raw data",
-  "bbd_source": "https://www.policyuncertainty.com/korea_bbd.html"
+  "bbd_source": "https://www.policyuncertainty.com/korea_bbd.html",
+  "bbd_collected": "2026-12-07",
+  "bbd_download_url": "https://www.policyuncertainty.com/media/Korea_Policy_Uncertainty_Data.xls",
+  "reference_files": {
+    "predictions": {
+      "path": "outputs/model_results/epu_comparison/reference_predictions.parquet",
+      "sha256": "0dcf7783901f6c95cbe09b269af7c787c3d345354e56ac42ba5c1cbb58ecd495"
+    },
+    "models": {
+      "path": "outputs/model_results/epu_comparison/reference_models.pkl",
+      "sha256": "6b1e225e93c3e75de7a7f7e312e732c6f41a54234e52ef0435eb64ec9c809389"
+    }
+  }
 }

@@ -28,8 +28,8 @@ ICIR은 월별 IC 평균/표본 표준편차이며 연율화하지 않았다.
 - 2022년 이후 최종 테스트 원자료는 사용하지 않았다.
 
 `experiment.json`에는 입력 해시·설정·당시 기준 결과 대조 기록을 보존했다.
-이번 저장소 반영에서는 학습을 다시 실행하지 않고 저장된 월별 IC를 재계산했다.
-입력 키 검사는 당시 준비·학습 단계의 기록이며, 작은 IC 표만으로 키 대조를 재실행할 수는 없다.
+이번 보완에서는 최종 실행의 old/new 종목별 예측을 다시 받아 키·정답과 384개 월별 IC를 대조했다.
+전체 32개 Fold 학습을 다시 수행한 것은 아니다. 준비와 저장 모형 예측 재현은 학습 없이 별도로 확인한다.
 처음에 팀 입력과 달랐던 비교 결과는 포함하지 않았다.
 
 ## 저장된 결과 재계산 — 학습 없음
@@ -44,26 +44,53 @@ python -m unittest discover -s src/team/dan/epu_comparison -p "test_*.py"
 표는 `outputs/model_results/epu_comparison/`의 `summary.csv`, `comparison.csv`,
 월별 IC와 두 조건의 Fold별 선택 기록이다. 기존 최종 모형·공용 파이프라인 설정은 바꾸지 않는다.
 
-## 당시 학습 절차 재실행 — 필요할 때만
+## 제출 폴더에서 다시 실행
 
-`prepare.py`와 `run.py`는 실제 실행 절차의 경로를 명시적 인자로 바꾼 코드다.
-Python 3.12.10, XGBoost 3.4.1(CUDA), 당시 Tesla T4를 사용했다.
-준비 시 XLS 읽기에는 `xlrd`가 필요하다. 다른 장치/버전의 비트 단위 일치는 보장하지 않는다.
+BBD 수집일은 **2026-12-07**, 실험 실행일은 2026-12-08이다.
+[출처 페이지](https://www.policyuncertainty.com/korea_bbd.html)와
+[원본 다운로드 주소](https://www.policyuncertainty.com/media/Korea_Policy_Uncertainty_Data.xls)를
+`experiment.json`, `config/data_sources.yaml`, `data_manifest.csv`에 기록했다.
+`xlrd==2.0.2`는 당시 XLS 읽기에 사용한 별도 패키지 폴더의 버전으로 확인했으며 requirements에 고정했다.
+사이트의 최신 파일은 갱신될 수 있으므로 재현에는 해시가 같은 12-07 원본을 사용한다.
 
-별도 체크아웃을 위 원본 커밋에 두고 동일 해시의 개발 자료를 제공해야 한다.
-기준 예측 parquet와 기준 모형 pickle은 팀이 보유한 신뢰할 수 있는 파일을 사용한다.
-공개 저장소에는 원자료·예측·모형·입력 묶음·개인 경로를 넣지 않는다.
-공개 코드가 있는 경로를 `<code>`, 원본 체크아웃을 `<snapshot>`으로 표시했다.
+추가 전달 묶음을 제출 폴더 루트에 풀면 다음 파일이 배치된다. 원자료·모형은 Git에 포함하지 않는다.
+
+| 위치 | 내용 |
+| --- | --- |
+| `data/raw/external_data/new_epu_original.xls` | SHA256 `5bdeb815…`인 BBD 원본, 1990-01~2026-07 439개월 |
+| `outputs/model_results/epu_comparison/old_predictions.parquet` | 최종 비교 실행의 기존 지수 예측 133,876행 |
+| `outputs/model_results/epu_comparison/new_predictions.parquet` | 같은 실행의 BBD 예측 133,876행 |
+| `outputs/model_results/epu_comparison/reference_predictions.parquet` | 준비에 실제 사용한 팀 원본 기준 예측(입력 조합 5개) |
+| `outputs/model_results/epu_comparison/reference_models.pkl` | 준비에 실제 사용한 팀 원본 기준 모형; 최종 입력의 16개만 선택해 사용 |
+
+기준 파일은 당시 내려받아 사용한 원본을 그대로 전달하며 두 SHA256을 `experiment.json`에 적었다.
+`outputs/model_results/jiun/20261202T044149_main_final_xgb_pairwise_basefeat/`의 파일이 같은지는
+해당 제출 파일을 확보하지 못해 경로명만으로 확정하지 않았다. 그 파일의 SHA256이 기록과 같으면
+인자로 직접 지정해도 된다. 다르면 전달한 기준 원본을 사용한다. pickle은 이 신뢰된 팀 원본만 읽는다.
+
+저장소 루트에서 실행한다. Git 이력이 없는 제출 ZIP에서도 실행할 수 있다.
+예전 커밋을 별도 체크아웃할 필요는 없다. 입력 해시와 고정 모델 설정을 먼저 검사하고,
+현재 코드·설정 해시를 준비 기록에 남겨 학습 직전에 다시 대조한다.
 
 ```bash
-python <code>/prepare.py --repo <snapshot> --output <private-bundle> --bbd-xls <BBD.xls> --reference-predictions <team_predictions.parquet> --reference-models <team_models.pkl>
-python <code>/run.py --repo <snapshot> --bundle <private-bundle> --output <separate-run-directory>
+python -m src.team.dan.epu_comparison.prepare --output outputs/epu_bundle
+python src/team/dan/epu_comparison/run.py --bundle outputs/epu_bundle --output outputs/epu_rerun
+python -m src.team.dan.epu_comparison.stats outputs/epu_rerun/monthly_ic.csv --output outputs/epu_rerun
 ```
 
-준비는 빈 출력 폴더만 받으며 입력 해시·기준 예측 재현을 확인한다.
-학습은 Fold별 체크포인트와 진행 상태를 쓰고 같은 설정의 완료 Fold를 재사용한다.
-원본의 `prepared.pkl` 및 체크포인트는 로컬/개인 Drive에만 둔다.
-경로를 인자로 바꾼 준비·학습 코드는 이번 반영에서 구문·CLI 검사를 했으며 재학습은 하지 않았다.
+첫 명령은 학습 없이 입력 준비·기준 모형 예측 재현을 확인한다.
+두 번째가 GPU 학습이다. Python 3.12.10·XGBoost 3.4.1(CUDA)을 사용하며 당시 장치는 Tesla T4였다.
+다른 장치의 비트 단위 일치는 보장하지 않는다. 기존 지수 16 Fold가 기준 예측·H3 선택을 재현하지
+못하면 BBD 학습을 시작하지 않는다. 세 번째는 예측 두 파일의 키·정답·월별 IC와 요약·검정을 확인한다.
+
+학습과 검산은 같은 `stats.save_tables`를 사용한다. `summary.csv`는
+`variant, months, mean_ic, std_ic, rows, icir` 6열이며 검정은 `comparison.csv`에 저장한다.
+`comparison.json`을 옮기거나 summary를 지우는 우회 절차는 필요 없다.
+새 학습 결과를 제출 결과로 교체하려면 **별도 결과 폴더 전체를 검토한 뒤** 교체한다.
+
+준비는 빈 출력 폴더만 받는다. 학습은 설정이 같은 완료 Fold만 이어서 사용하고,
+출처 기록 없이 파일만 남은 출력 폴더나 불완전한 체크포인트는 학습 전에 거부한다.
+입력 묶음·체크포인트는 Git에 올리지 않는다.
 
 출처: [BBD 한국 EPU](https://www.policyuncertainty.com/korea_bbd.html),
 [보고서 부록 I](https://docs.google.com/document/d/1aSWvG6Tju3N3891cClVfa_mdb7oKwbnsXdpfuOk2su0/edit).

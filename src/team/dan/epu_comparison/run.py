@@ -8,7 +8,6 @@ import json
 import os
 import pickle
 import platform
-import subprocess
 import sys
 import time
 import traceback
@@ -17,11 +16,22 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import xgboost as xgb
-from scipy.stats import t as student_t
+
+if __package__:
+    from .inputs import code_fingerprint
+    from .stats import calculate, save_tables
+else:
+    from inputs import code_fingerprint
+    from stats import calculate, save_tables
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--bundle", type=Path, required=True, help="Prepared private bundle")
-parser.add_argument("--repo", type=Path, required=True, help="Checkout at experiment main_commit")
+parser.add_argument(
+    "--repo",
+    type=Path,
+    default=Path(__file__).resolve().parents[4],
+    help="Submission repository used for preparation",
+)
 parser.add_argument("--output", type=Path, required=True, help="Separate checkpoint directory")
 args = parser.parse_args()
 ROOT = args.bundle.resolve()
@@ -67,11 +77,8 @@ def main() -> None:
         prepared = pickle.load(f)
     config = prepared["config"]
     audit = json.loads((ROOT / "input_audit.json").read_text(encoding="utf-8"))
-    revision = subprocess.check_output(
-        ["git", "-C", str(args.repo), "rev-parse", "HEAD"], text=True
-    ).strip()
-    if revision != audit["main_commit"]:
-        raise ValueError("Repository revision differs from the prepared experiment snapshot")
+    if code_fingerprint(args.repo.resolve()) != audit.get("runtime_code_sha256"):
+        raise ValueError("Source/config changed after preparation; prepare a new bundle")
     f = config["FINAL_MODEL"]
     assert f["kind"] == "xgb_pairwise" and f["trees"] == 500
     mt.boosting.MAX_TREES = 500
@@ -91,9 +98,14 @@ def main() -> None:
     if plan.exists():
         assert json.loads(plan.read_text(encoding="utf-8")) == want, "Resume configuration differs"
     else:
+        if any(p.name != "parts" for p in OUT.iterdir()) or any(PARTS.iterdir()):
+            raise ValueError("Output has files without a matching plan; use a new directory")
         write_json(plan, want)
     folds = mt.plan_folds(config["MODEL_GRID"])
     jobs = [(variant, fold) for variant in ["old", "new"] for fold in folds]
+    expected_parts = {f"{variant}_fold{fold['fold']:02d}.pkl" for variant, fold in jobs}
+    if any(path.name not in expected_parts for path in PARTS.iterdir()):
+        raise ValueError("Unexpected/incomplete checkpoint in parts; inspect it before fitting")
     # Reject corrupt or mismatched cached results before the first new fit.
     cached = {}
     for variant, fold in jobs:
@@ -153,7 +165,7 @@ def main() -> None:
         cached[key] = result
         done += 1
         progress("training", done, key, "Saved to Drive")
-    frames, metrics = [], []
+    frames = []
     for variant in ["old", "new"]:
         pieces = []
         selections = []
@@ -180,39 +192,11 @@ def main() -> None:
         assert ic.ic.notna().all() and len(ic) == 192
         ic["variant"] = variant
         frames.append(ic.reset_index())
-        metrics.append(
-            dict(
-                variant=variant,
-                months=len(ic),
-                rows=len(frame),
-                mean_ic=ic.ic.mean(),
-                icir=ic.ic.mean() / ic.ic.std(ddof=1),
-            )
-        )
     monthly = pd.concat(frames, ignore_index=True)
     monthly.to_csv(OUT / "monthly_ic.csv", index=False)
-    pd.DataFrame(metrics).to_csv(OUT / "summary.csv", index=False)
-    wide = monthly.pivot(index="target_month", columns="variant", values="ic")
-    delta = (wide["new"] - wide["old"]).to_numpy()
-    z = delta - delta.mean()
-    lag = 4
-    variance = np.dot(z, z) / len(z)
-    for k in range(1, lag + 1):
-        variance += 2 * (1 - k / (lag + 1)) * np.dot(z[k:], z[:-k]) / len(z)
-    se = np.sqrt(max(variance, 0) / len(z))
-    statistic = float(delta.mean() / se) if se else None
-    comparison = dict(
-        new_minus_old_mean_ic=float(delta.mean()),
-        hac_lag=lag,
-        t=statistic,
-        p=float(2 * student_t.sf(abs(statistic), len(delta) - 1))
-        if statistic is not None
-        else None,
-        months=len(delta),
-        old_drive_reference_mean_ic=0.11702962161983806,
-        note="One pre-specified old/new comparison. EPU for the base month; development validation only.",
-    )
-    write_json(OUT / "comparison.json", comparison)
+    save_tables(monthly, OUT, verify_existing=False)
+    summary, comparison_frame = calculate(monthly)
+    comparison = comparison_frame.iloc[0].to_dict()
     write_json(
         OUT / "environment.json",
         dict(
@@ -223,7 +207,7 @@ def main() -> None:
         ),
     )
     progress("complete", TOTAL, "Complete", comparison)
-    print(pd.DataFrame(metrics).to_string(index=False), flush=True)
+    print(summary.to_string(index=False), flush=True)
     print(json.dumps(comparison, ensure_ascii=False), flush=True)
 
 

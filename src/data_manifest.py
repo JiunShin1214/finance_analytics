@@ -70,6 +70,11 @@ def coverage(kind: str, path: Path, root: Path, config: dict) -> dict:
         from src.h4.features.epu import load_epu_index
         e = load_epu_index(path)
         return {'coverage_start': str(e.epu_month.min()), 'coverage_end': str(e.epu_month.max()), 'rows': len(e)}
+    if kind == 'epu_bbd':
+        from src.team.dan.epu_comparison.inputs import load_bbd
+        e = load_bbd(path)
+        return {'coverage_start': e.month.min(), 'coverage_end': e.month.max(), 'rows': len(e),
+                'check_result': '월 중복·누락 0, 지수 유한값 확인'}
     if kind == 'dataguide':
         import openpyxl
         a, b = years_in_name(path.name)

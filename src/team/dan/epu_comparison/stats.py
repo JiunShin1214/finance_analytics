@@ -14,6 +14,59 @@ EXPECTED_ROWS = 133_876
 HAC_LAG = 4
 
 
+def verify_predictions(folder: Path, monthly: pd.DataFrame) -> None:
+    """Independently score saved predictions and compare exact keys and targets."""
+    keys = ["stock_id", "target_month"]
+    reference = None
+    for variant in ("old", "new"):
+        frame = pd.read_parquet(folder / f"{variant}_predictions.parquet")
+        required = {*keys, "score", "y", "variant"}
+        if not required.issubset(frame):
+            raise ValueError(f"Missing prediction columns: {variant}")
+        if (
+            len(frame) != EXPECTED_ROWS
+            or frame[keys].isna().any().any()
+            or frame.duplicated(keys).any()
+        ):
+            raise ValueError(f"Invalid prediction keys: {variant}")
+        if set(frame.variant) != {variant} or not np.isfinite(frame[["score", "y"]]).all().all():
+            raise ValueError(f"Invalid prediction values: {variant}")
+        frame = frame.sort_values(keys).reset_index(drop=True)
+        if reference is None:
+            reference = frame[keys + ["y"]]
+        else:
+            pd.testing.assert_frame_equal(reference, frame[keys + ["y"]], check_exact=True)
+        rows = []
+        for month, group in frame.groupby("target_month", sort=True):
+            ic = group.score.rank(method="average").corr(group.y.rank(method="average"))
+            if group.score.nunique() == 1 and group.y.nunique() > 1:
+                ic = 0.0
+            rows.append({"target_month": month, "n": len(group), "ic": ic})
+        actual = pd.DataFrame(rows)
+        expected = monthly.loc[monthly.variant.eq(variant), ["target_month", "n", "ic"]]
+        pd.testing.assert_frame_equal(
+            actual,
+            expected.sort_values("target_month").reset_index(drop=True),
+            check_dtype=False,
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+
+def save_tables(monthly: pd.DataFrame, output: Path, *, verify_existing: bool = True) -> None:
+    """Write the one canonical summary/comparison schema used by fit and verification."""
+    summary, comparison = calculate(monthly)
+    output.mkdir(parents=True, exist_ok=True)
+    for name, frame in (("summary.csv", summary), ("comparison.csv", comparison)):
+        path = output / name
+        if verify_existing and path.exists():
+            pd.testing.assert_frame_equal(pd.read_csv(path), frame, check_dtype=False)
+        else:
+            temp = path.with_suffix(".csv.tmp")
+            frame.to_csv(temp, index=False)
+            temp.replace(path)
+
+
 def calculate(monthly: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Reject incomplete/mismatched samples before computing paired statistics."""
     required = {"variant", "target_month", "ic", "n"}
@@ -75,17 +128,18 @@ def main() -> None:
         "--output", type=Path, help="Optional separate directory for recomputed CSVs"
     )
     args = parser.parse_args()
-    summary, comparison = calculate(pd.read_csv(args.monthly_ic))
+    monthly = pd.read_csv(args.monthly_ic)
+    summary, comparison = calculate(monthly)
+    paths = [args.monthly_ic.parent / f"{v}_predictions.parquet" for v in ("old", "new")]
+    if any(p.exists() for p in paths):
+        if not all(p.exists() for p in paths):
+            raise ValueError("Both old/new prediction files are required when either is present")
+        verify_predictions(args.monthly_ic.parent, monthly)
+        print("Saved predictions: keys, targets and 384 monthly ICs verified")
     print(summary.to_string(index=False))
     print(comparison.to_string(index=False))
     if args.output:
-        args.output.mkdir(parents=True, exist_ok=True)
-        for name, frame in (("summary.csv", summary), ("comparison.csv", comparison)):
-            path = args.output / name
-            if path.exists():
-                pd.testing.assert_frame_equal(pd.read_csv(path), frame, check_dtype=False)
-            else:
-                frame.to_csv(path, index=False)
+        save_tables(monthly, args.output)
 
 
 if __name__ == "__main__":

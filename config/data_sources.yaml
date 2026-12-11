@@ -72,6 +72,17 @@ groups:
   recollect: 연월말·등락폭, 월, 2000.02부터(가이드 4-3)
   checks: 이름(받은 시각)이 가장 늦은 파일 하나만 읽음
   used_in: 시장 상태 피처(mkt_ret·mkt_ret3·mkt_vol12)
+- match: [data/raw/external_data/new_epu_original.xls]
+  kind: epu_bbd
+  dataset: 한국 경제정책 불확실성 지수(EPU, BBD 대체 비교)
+  source: Economic Policy Uncertainty (Baker–Bloom–Davis)
+  url: https://www.policyuncertainty.com/korea_bbd.html
+  collected: '2026-12-07'
+  available_from: 기준월 기사 기반 EPU(t); 대체 비교 학습·검증은 2021년까지
+  redistribution: CC BY 4.0; 제출 폴더에 원본 보존, Git에는 해시·출처 기록
+  recollect: https://www.policyuncertainty.com/media/Korea_Policy_Uncertainty_Data.xls (갱신 시 해시가 달라질 수 있음)
+  checks: experiment.json의 원본 SHA256 확인, 월 중복·누락 및 비유한 지수 거부
+  used_in: EPU 지수 대체 비교만; 최종 모델 입력 지수는 Cho–Kim 유지
 - match: [data/raw/external_data/Korea_Overall_EPU.xlsx]
   kind: epu
   dataset: 한국 경제정책 불확실성 지수(EPU, Cho·Kim)
