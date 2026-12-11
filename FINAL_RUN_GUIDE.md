@@ -100,7 +100,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt    
 | 15 | `leak_checks` | 누수 점검: 재무 시작일, 학습·검증·테스트 분리, 정답 섞기·한 달 늦추기 | 90분 | 씀 |
 | 16 | `leak_truncation` | 기준월 뒤 자료를 지우고 표를 다시 만들어 값이 같은지(3개 기준월) | 115분 | 씀 |
 | 17 | `manifest` | 자료 목록 `data_manifest.csv` | 1분 | 씀 |
-| | `epu_comparison` | 추가 실험: EPU 지수 대체 비교(Cho–Kim 대신 BBD). 저장된 월별 IC로 평균·검정을 다시 계산해 같은지 확인(다르면 멈춤) | 1분 | |
+| | `epu_comparison` | 추가 실험: EPU 지수 대체 비교(Cho–Kim 대신 BBD). 저장된 두 조건의 종목별 예측으로 월별 IC를 다시 채점하고 평균·검정을 다시 계산해 같은지 확인(다르면 멈춤) | 1분 | |
 | | `team_h2`, `team_h4`, `team_mlp`, `team_catboost`, `team_ebm` | 추가 실험(H2·H4·MLP·CatBoost·EBM): 저장된 결과를 다시 채점해 맞는지 확인 | | |
 | 18 | `summary` | 실행 요약 `outputs/final/run_summary.json` | 1분 | 씀 |
 
@@ -140,19 +140,26 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt    
   | 일부 파일만 있음 | 학습하지 않고 멈춘다. 받은 폴더를 다시 확인한다 | 입력 없음으로 건너뛴다 |
   | 폴더가 없거나 비어 있음 | 처음부터 다시 학습한다(쓰는 torch·catboost·interpret도 `requirements.txt`에 있음. MLP 장치는 2-2) | 입력 없음으로 건너뛴다(다시 학습하지 않음) |
 
-- EPU 지수 대체 비교(`epu_comparison`)는 저장된 월별 IC로 요약·검정을 다시 계산한다.
-  제출 폴더에 old/new 예측이 있으면 두 파일의 종목·목표월 키, 정답, 384개 월별 IC도 대조한다.
-  BBD 원본·기준 예측·기준 모형과 저장 위치는 `src/team/dan/epu_comparison/README.md`에 적었다.
-  추가 전달 묶음을 제출 루트에 풀면 처음부터 실행할 수 있다. `xlrd==2.0.2`는 requirements에 포함했다.
-  Git 이력이나 예전 커밋 체크아웃은 필요 없다. 준비에서 입력 해시·모델 설정·기준 예측 재현을 검사하고,
-  학습 직전에 준비 때 기록한 코드·설정 해시를 확인한다. 다시 학습한 결과는 별도 폴더에 둔다.
+- EPU 지수 대체 비교(`epu_comparison`, 결과 `outputs/model_results/epu_comparison/`)는 학습 없이 저장된 결과를 대조한다.
+  두 조건(기존 Cho–Kim·BBD)의 종목별 예측(`old_predictions.parquet`, `new_predictions.parquet`)이 같은 종목·목표월·정답인지 보고,
+  월별 IC 384개를 다시 채점해 `monthly_ic.csv`와, 평균 IC·ICIR과 차이 검정(Newey–West 시차 4)을 다시 계산해
+  `summary.csv`·`comparison.csv`와 비교한다. 하나라도 다르면 멈춘다.
+- 처음부터 다시 학습하는 데 쓰는 자료도 제출 폴더에 있다. BBD 원본 엑셀은 `data/raw/external_data/new_epu_original.xls`
+  (출처·수집일·해시는 자료 목록), 기준 예측·모형은 같은 결과 폴더의 `reference_predictions.parquet`·`reference_models.pkl`이다.
+  기준 파일은 최종 설정 16 Fold 검증 폴더(`outputs/model_results/jiun/20261202T044149_main_final_xgb_pairwise_basefeat/`)의
+  `validation_predictions.parquet`·`models.pkl`과 같은 파일이다. 엑셀은 `xlrd`로 읽는다(`requirements.txt`에 있음).
+  아래 첫 명령은 학습 없이 입력을 준비한다. 학습용 표 6개·BBD 엑셀·기준 파일의 해시와 최종 모델 설정을 확인하고,
+  기준 모형 16개로 다시 예측한 점수가 기준 예측과 같은지 본다(CPU 약 3분, 결과 약 300MB). 둘째 명령은 GPU 학습이다. 기존 지수로 다시 학습한
+  16 Fold의 점수가 기준 예측과 1e-7 안이고 H3 선택이 같아야 BBD 학습으로 넘어간다. 기준 예측은 Colab T4 GPU로 만들었으므로
+  다른 GPU에서는 이 확인에서 멈출 수 있다. 셋째 명령은 다시 학습한 결과를 위와 같은 방법으로 검산한다.
+  다시 학습한 결과는 `outputs/epu_rerun/`에 따로 생기고 제출 결과는 그대로 남는다. 비교 조건·실험 환경은 `src/team/dan/epu_comparison/README.md`.
 
 ```powershell
-# 학습 없이 준비·기준 모형 예측 재현
+# 학습 없이 입력 준비, 기준 모형 예측 재현 확인
 .\.venv\Scripts\python.exe -B -X utf8 -m src.team.dan.epu_comparison.prepare --output outputs/epu_bundle
-# GPU 학습: 기존 지수 재현 확인 후 BBD 비교
+# GPU 학습: 기존 지수 재현을 확인한 뒤 BBD 학습
 .\.venv\Scripts\python.exe -B -X utf8 src/team/dan/epu_comparison/run.py --bundle outputs/epu_bundle --output outputs/epu_rerun
-# 학습과 같은 6열 summary.csv·comparison.csv 형식으로 검산
+# 다시 학습한 결과 검산(제출 결과와 같은 형식의 summary.csv·comparison.csv)
 .\.venv\Scripts\python.exe -B -X utf8 -m src.team.dan.epu_comparison.stats outputs/epu_rerun/monthly_ic.csv --output outputs/epu_rerun
 ```
 
@@ -319,7 +326,8 @@ $env:OPENDART_API_KEY = '<발급받은 키>'
   `outputs/analysis/final/report_figures/`에 다시 그린다. 그림 번호와 파일 이름의 대응은 그 파일 첫 부분에 있다.
 - 추가 실험 결과(`outputs/model_results/h2`, `h4`, `mlp`, `catboost`, `ebm`, `epu_comparison`). 저장소에 들어 있고, `team_*` 단계가
   저장된 예측을 다시 채점해 월별 IC가 같은지와 형식(192개월, 공통 채점 표본의 달별 종목 수)을 확인한다.
-  `epu_comparison` 단계는 EPU 지수 대체 비교의 요약·검정을 다시 계산해 같은지 본다.
+  `epu_comparison` 단계는 EPU 지수 대체 비교의 두 조건 예측으로 월별 IC를 다시 채점하고 요약·검정을 다시 계산해 같은지 본다.
+  다시 학습에 쓰는 BBD 원본 엑셀(`data/raw/external_data/new_epu_original.xls`)과 기준 예측·모형도 들어 있다(3-0절).
 - 고정된 모델 파일과 기록(`models/final/`의 `.ubj`, `.json`, GPU로 학습). 최종 모델은 `xgb_pairwise__base_h1_h3_h4`.
   같은 설정을 CPU로 학습한 비교용 모델은 `models/final_cpu/`.
 

@@ -124,10 +124,11 @@ steps:
   requires: [config/data_sources.yaml]
   uses_test: true
 - name: epu_comparison
-  what: "추가 실험: EPU 지수 대체 비교(Cho–Kim 대신 BBD). 저장된 월별 IC로 평균·검정을 다시 계산해 저장된 결과와 같은지(다르면 멈춤). 학습 없음"
+  what: "추가 실험: EPU 지수 대체 비교(Cho–Kim 대신 BBD). 저장된 두 조건의 종목별 예측으로 월별 IC를 다시 채점하고 평균·검정을 다시 계산해 저장된 결과와 같은지(다르면 멈춤). 학습 없음"
   minutes: 1
   commands: ["src.team.dan.epu_comparison.stats outputs/model_results/epu_comparison/monthly_ic.csv --output outputs/model_results/epu_comparison"]
-  requires: [outputs/model_results/epu_comparison/monthly_ic.csv, outputs/model_results/epu_comparison/summary.csv, outputs/model_results/epu_comparison/comparison.csv]
+  requires: [outputs/model_results/epu_comparison/monthly_ic.csv, outputs/model_results/epu_comparison/summary.csv, outputs/model_results/epu_comparison/comparison.csv,
+             outputs/model_results/epu_comparison/old_predictions.parquet, outputs/model_results/epu_comparison/new_predictions.parquet]
   uses_test: false
 - name: summary
   what: "18 실행 요약: 환경, 입력·모델·예측 해시, 고른 설정, 검증·테스트 IC → outputs/final/run_summary.json"

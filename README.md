@@ -79,7 +79,7 @@ py -3.12 -m venv .venv
   `src/pipeline.py`는 1단계가 학습용 표를 만들 때 부르는 하위 명령이다.
 - 필요한 입력이 없는 단계는 이유를 적고 건너뛴다. 실패하면 멈추고 로그 위치를 알려 준다. 기록은 `outputs/pipeline/<시각>/`.
 - 추가 실험 결과(`outputs/model_results/h2`, `h4`, `mlp`, `catboost`, `ebm`, `epu_comparison`)는 저장소에 있고, `team_*` 단계가 저장된 예측을 다시 채점해 형식을 확인한다.
-  `epu_comparison` 단계는 EPU 지수 대체 비교의 요약·검정을 저장된 월별 IC로 다시 계산해 같은지 확인한다.
+  `epu_comparison` 단계는 EPU 지수 대체 비교의 두 조건 종목별 예측으로 월별 IC를 다시 채점하고 요약·검정을 다시 계산해 같은지 확인한다.
 - `data/`·`models/`와 `outputs/`의 큰 결과는 용량 때문에 Git 대신 제출 폴더에 둔다. 원자료, 공시 표 2개
   (`data/interim/dart_filings.parquet`, `dart_equity_facts.parquet`), H2·H4 학습용 표(`data/processed/h2.parquet`,
   `h4_epu_current.parquet`)는 받은 그대로 읽는 입력이다(11절). 계산은 DART 원문 대신 공시 표 2개를 읽는다.
@@ -220,6 +220,7 @@ H4 상호작용     = N(t) × Mom(i,t)
 | 부채비율 | H2 부채비율 | OpenDART·DataGuide. DART 공시 접수일부터 사용, 접수일이 없으면 결산일 6개월 뒤 |
 | 정책 발표문 | H2 정책점수 | 한국은행 통화정책방향 발표문, 2001\~2021년 |
 | 경제정책 불확실성(EPU) | H4 불확실성 | Cho–Kim 한국 EPU(policyuncertainty.com), 월별 |
+| BBD 한국 EPU | EPU 지수 대체 비교(추가 실험, 모델 입력은 Cho–Kim) | Baker–Bloom–Davis 한국 EPU(policyuncertainty.com), 월별 |
 
 자료별 출처·수집일·이용 가능 시점·재배포 조건·재수집 절차는 `data_manifest.csv`와 실행 가이드 4절에 있다.
 
@@ -417,7 +418,7 @@ H3 감쇠계수 × Ridge λ)은 내부 검증 IC가 가장 높은 조합을 고�
 | `outputs/final/predict/<시각>/` | `predict` | `predictions_self_test.csv`, `predictions.csv`(2026-01\~06이 모두 있을 때, 일부만 있으면 `predictions_partial.csv`), `run.json`. 예측 파일은 맨 위에도 복사한다 |
 | `outputs/analysis/<실행 이름>/` | `missing_fill`·`analysis`·`robustness`·`leak_checks`·`leak_truncation` | 결측 비교, 성과 분석, 보고서 그림, 강건성, 누수 점검 |
 | `data_manifest.csv` | `manifest` | 자료 목록 |
-| `outputs/model_results/epu_comparison/` | `epu_comparison` | EPU 지수 대체 비교의 월별 IC·요약·차이 검정. 다시 계산해 같은지만 확인하고 파일은 그대로 둔다 |
+| `outputs/model_results/epu_comparison/` | `epu_comparison` | EPU 지수 대체 비교의 두 조건 예측, 월별 IC·요약·차이 검정, 다시 학습에 쓰는 기준 예측·모형. 다시 채점·계산해 같은지만 확인하고 파일은 그대로 둔다 |
 | `outputs/final/run_summary.json` | `summary` | 실행 요약 |
 | `outputs/pipeline/<시각>/` | 실행할 때마다 | 단계별 로그, 코드 해시 |
 
@@ -429,7 +430,7 @@ H3 감쇠계수 × Ridge λ)은 내부 검증 IC가 가장 높은 조합을 고�
 - 2026년 자료: 첫 달, 빠진 달, 종목 목록, 코스피 지수·EPU의 마지막 달을 확인하고, 어긋나면 멈춘다(가이드 4절).
 - 예측: 모델 파일 해시가 기록과 다르면 멈춘다. 저장 전에 중복, 점수가 유한한지, 적격 종목 전부, 목표월 = 기준월 + 1을 검사한다.
 - 학습: `train`은 저장된 `models/final/`과 비교만 하고 파일은 그대로 둔다. 저장된 선정 결과와 다른 장치로 같은 실행 이름의 선정 단계를 돌리면 덮어쓰기 전에 멈춘다.
-- 추가 실험: `team_*` 단계가 192개월, 공통 채점 표본의 달별 종목 수, IC 범위를 확인한다(12절). `epu_comparison`은 다시 계산한 요약·검정이 저장된 결과와 다르면 멈춘다.
+- 추가 실험: `team_*` 단계가 192개월, 공통 채점 표본의 달별 종목 수, IC 범위를 확인한다(12절). `epu_comparison`은 다시 채점한 월별 IC나 다시 계산한 요약·검정이 저장된 결과와 다르면 멈춘다.
 
 ## 10. 재현과 미래 정보 차단 확인
 
@@ -500,7 +501,7 @@ H2·H4, MLP·CatBoost·EBM, EPU 지수 대체 비교 실험은 최종 모델과 
 
 칸은 `config/pipeline.yaml`의 `team` 아래 5개다: `h2`, `h4`, `mlp`, `catboost`, `ebm`. 다른 실험은 같은 모양으로 한 줄을 더한다.
 EPU 지수 대체 비교는 결과 표가 모델·입력 대신 기존·새 지수 열로 되어 있어 `team` 칸 대신 별도 단계 `epu_comparison`으로 넣었다.
-제출 폴더로는 저장된 월별 IC에서 평균·검정을 다시 계산하는 데까지 확인한다. 처음부터 다시 학습할 때 필요한 자료와 결과를 이 폴더에 넣는 방법은 가이드 3-0절.
+이 단계는 저장된 두 조건의 예측으로 월별 IC를 다시 채점하고 평균·검정을 다시 계산한다. 처음부터 다시 학습하는 데 쓰는 BBD 원본 엑셀과 기준 예측·모형도 제출 폴더에 있다(명령은 가이드 3-0절).
 다섯 칸 모두 명령과 결과가 들어 있다. 각 단계는 저장된 예측을 다시 채점해 아래 조건을 확인한다(결과 폴더가 없거나 비어 있으면 h4·mlp·catboost·ebm은 처음부터 학습하고, 일부 파일만 있으면 멈춘다. h2는 결과 파일이 빠지면 건너뛴다. 가이드 3-0절).
 
 1. 코드를 `src/team/<폴더>/`에 두고 `python -m src.team.<폴더>.<모듈> ...` 한 줄로 실행되게 한다. 학습과 선택에는 2021년까지의 자료만 쓰고, 모델·설정은 검증(2006\~2021) IC로 고른다.
