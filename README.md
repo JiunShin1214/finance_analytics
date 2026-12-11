@@ -223,6 +223,8 @@ H4 상호작용     = N(t) × Mom(i,t)
 | BBD 한국 EPU | EPU 지수 대체 비교(추가 실험, 모델 입력은 Cho–Kim) | Baker–Bloom–Davis 한국 EPU(policyuncertainty.com), 월별 |
 
 자료별 출처·수집일·이용 가능 시점·재배포 조건·재수집 절차는 `data_manifest.csv`와 실행 가이드 4절에 있다.
+목록에서 빼는 것은 두 가지다. 최종 표 단계가 표를 바꾸기 전에 만드는 백업(`data/interim/_backups/`, 실행할 때마다 새로 생김)과
+단위 테스트 하나만 읽는 OpenDART 회사 대응표(`data/processed/opendart/company_mapping.parquet`)다.
 
 ### 입력 형식
 
@@ -421,6 +423,10 @@ H3 감쇠계수 × Ridge λ)은 내부 검증 IC가 가장 높은 조합을 고�
 | `outputs/model_results/epu_comparison/` | `epu_comparison` | EPU 지수 대체 비교의 두 조건 예측, 월별 IC·요약·차이 검정, 다시 학습에 쓰는 기준 예측·모형. 다시 채점·계산해 같은지만 확인하고 파일은 그대로 둔다 |
 | `outputs/final/run_summary.json` | `summary` | 실행 요약 |
 | `outputs/pipeline/<시각>/` | 실행할 때마다 | 단계별 로그, 코드 해시 |
+
+제출 폴더에 들어 있는 예측 폴더는 세 개다. `outputs/final/predict/20261202T181441`은 제출 모델(`models/final/`, GPU)로 처음 만든 예측,
+`20261211T173611`은 같은 모델로 한 마지막 확인 실행(예측 파일이 같음), `20261201T114318`은 같은 설정을 CPU로 학습한 비교 모델
+(`models/final_cpu/`)의 예측이다(보고서 표 D8). 실행 요약과 맨 위 예측 사본은 지금 모델·최종 표와 해시가 같은 가장 최근 폴더를 가리킨다.
 
 예측 파일의 열은 `stock_id, base_month, target_month, score, rank_in_month`다(가이드 3-1절). 실행 중 다음 경우에는 멈추거나 알린다.
 

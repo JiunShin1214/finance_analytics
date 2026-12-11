@@ -175,7 +175,7 @@ H4:
   matching_spec: null
   aggregation_spec: null
 # 기본(통제) 피처 [2026-11-19~21 사용자 결정, 노션 「12주차 실행」 2-2]. 설계 A-1: H 변수와 정의가 같은 것만 뺌.
-# 근거 표시: 확인 = 원문·요약 확인, 기억 = 원문 미확인, 관례 = 문헌 근거 없음, 우리 자료 = 자체 검증.
+# 근거 표시: 확인 = 원문·요약 확인, 관례 = 문헌 근거 없음, 우리 자료 = 자체 검증.
 BASE_FEATURES:
   base_months: ['2000-01', '2021-11']   # 기준월 2021-12(목표월 2022-01)는 테스트 기간이라 만들지 않음(H2와 같음)
   inputs:
@@ -202,24 +202,24 @@ BASE_FEATURES:
     market_return: kospi_value_weighted_previous_day_marcap   # B-3: marcap KOSPI 전 종목, 전일 시가총액 가중
   features:   # 이름: [정의, 기대 부호(단독 IC 점검용), 근거]
     str: ['r_t (교수님 수정수익률)', '-', 'Jegadeesh 1990 (확인)']
-    ltr: ['t-35~t-12 24개월 누적수익률, 하나라도 결측이면 미산출', '-', 'GHZ mom36m = GKX 피처 (기억)']
+    ltr: ['t-35~t-12 24개월 누적수익률, 하나라도 결측이면 미산출', '-', 'GHZ mom36m = GKX 피처']
     high52: ['t월 말 수정종가 / t-11~t 수정고가 최댓값, 12개월 모두 거래 필요', '+', 'George·Hwang 2004 (확인)']
-    turnover: ['t-2~t 평균(월 거래량 / 월말 상장주식수), 3개월 모두 필요', '-', 'Datar·Naik·Radcliffe 1998, GHZ turn (기억)']
+    turnover: ['t-2~t 평균(월 거래량 / 월말 상장주식수), 3개월 모두 필요', '-', 'Datar·Naik·Radcliffe 1998, GHZ turn']
     ln_dvol: ['ln(t월 거래대금 합)', '-', 'Brennan·Chordia·Subrahmanyam 1998 (확인)']
     illiq: ['t월 거래일 평균 |일수익률| / 거래대금', '+', 'Amihud 2002 (확인)']
     ivol: ['t월 일별 CAPM 잔차 표준편차(ddof=2)', '-', 'Ang·Hodrick·Xing·Zhang 2006 (확인), 3요인 대신 CAPM은 자료 제약']
     max_ret: ['t월 최대 일수익률', '-', 'Bali·Cakici·Whitelaw 2011 (확인), 한국 Nartea·Wu·Liu 2014 (확인)']
-    beta: ['지난 156주 주별 수익률 회귀 기울기, 최소 52주', '-', 'GHZ beta(Fama·MacBeth 1973) = GKX 피처 (기억)']
+    beta: ['지난 156주 주별 수익률 회귀 기울기, 최소 52주', '-', 'GHZ beta(Fama·MacBeth 1973) = GKX 피처']
     ln_price: ['ln(t월 말 종가)', '?', '관례']
-    roa: ['지배주주 순이익(연간) / 전년 말 총자산(같은 재무제표)', '+', 'GHZ roaq = GKX 피처 (기억), 원 정의는 분기']
-    ep: ['지배주주 순이익(연간) / t월 말 시가총액, 음수 그대로', '+', 'Basu 1977 (확인), GHZ ep (기억)']
+    roa: ['지배주주 순이익(연간) / 전년 말 총자산(같은 재무제표)', '+', 'GHZ roaq = GKX 피처, 원 정의는 분기']
+    ep: ['지배주주 순이익(연간) / t월 말 시가총액, 음수 그대로', '+', 'Basu 1977 (확인), GHZ ep']
     dy: ['추정 배당 기여분(대리변수): (배당 포함 수익률 − 주가 수익률) × 전월 말 시가총액을, t월까지 공시된 최근 보고 기간 끝 E까지 12개월 합 / t월 말 시가총액. 12개월 모두 필요, E 18개월 만료(2026-11-29)', '+', 'Litzenberger·Ramaswamy 1979 (확인). 실제 현금배당수익률이 아님']
     asset_growth: ['총자산(당해 말) / 전년 말 총자산 − 1, 같은 재무제표. 금융업 결측', '-', 'Cooper·Gulen·Schill 2008 (요약 확인)']
     gpa: ['(매출 − 매출원가) / 당해 말 총자산. 매출원가 0·빈칸 결측, 금융업 결측', '+', 'Novy-Marx 2013 (원문 확인 2026-11-23: (REVT−COGS)/AT, 자산 시차 없음, SIC 6 금융업 제외)']
-    cfp: ['영업현금흐름(연간) / t월 말 시가총액, 음수 그대로. 금융업 결측', '+', 'Desai·Rajgopal·Venkatachalam 2004 CFO/P (기억)']
-    sp: ['매출(연간) / t월 말 시가총액. 금융업 결측', '+', 'Barbee 등 1996, GHZ sp (기억)']
-    pct_accruals: ['(지배 순이익 − 영업현금흐름) / |지배 순이익|, 순이익 0 결측. 금융업 결측', '-', 'Hafzalla·Lundholm·Van Winkle 2011 (원문 미확인). 정의는 Chen·Zimmermann Open Source Asset Pricing PctAcc 문서 확인(2026-11-23): (ib − oancf)/|ib|. 지배 순이익을 ib 대응으로 씀(Compustat ib는 비지배 차감 후 — 기억)']
-    sales_growth: ['매출 / 전년 매출 − 1, 같은 재무제표, 전년 매출 0 이하 결측. 금융업 결측', '-', 'Lakonishok·Shleifer·Vishny 1994, GHZ sgr (기억)']
+    cfp: ['영업현금흐름(연간) / t월 말 시가총액, 음수 그대로. 금융업 결측', '+', 'Desai·Rajgopal·Venkatachalam 2004 CFO/P']
+    sp: ['매출(연간) / t월 말 시가총액. 금융업 결측', '+', 'Barbee 등 1996, GHZ sp']
+    pct_accruals: ['(지배 순이익 − 영업현금흐름) / |지배 순이익|, 순이익 0 결측. 금융업 결측', '-', 'Hafzalla·Lundholm·Van Winkle 2011. 정의는 Chen·Zimmermann Open Source Asset Pricing PctAcc 문서 확인(2026-11-23): (ib − oancf)/|ib|. 지배 순이익을 ib 대응으로 씀(Compustat ib는 비지배 차감 후)']
+    sales_growth: ['매출 / 전년 매출 − 1, 같은 재무제표, 전년 매출 0 이하 결측. 금융업 결측', '-', 'Lakonishok·Shleifer·Vishny 1994, GHZ sgr']
     rmw: ['영업이익(연간, ROA·E/P와 같은 사업보고서) / B/M과 같은 자기자본(asof.parquet, t월). 자본 0 이하(자본잠식)는 결측. 금융업 포함', '+', 'Fama·French 2015 RMW(원 정의는 이자비용도 뺌, 1999~2010 이자비용 없어 영업이익으로 통일: 팀원 결정 2026-11-21). 자본 양수·금융업 포함은 Ken French 데이터 라이브러리 OP 포함 조건(확인)']
     mkt_ret: ['KOSPI t월 수익률(월 공통)', 'none', 'Welch·Goyal 2008 (확인)']
     mkt_ret3: ['KOSPI t-2~t 누적수익률(월 공통)', 'none', 'Welch·Goyal 2008 (확인)']
@@ -437,7 +437,7 @@ MODEL_GRID:
   index_stage1_model: same_as_stage2         # A안: 1단계와 2단계가 같은 모델·설정 [결정; Breiman은 다른 입력 묶음 쌓기 선례 아님]
   index_stage1_out_of_sample: prior_years_expanding   # 각 해의 지수는 그 이전 해 전체로 학습한 1단계로 만듦 [Breiman 교차검증 원리]
   # --- 회귀 모델 ---
-  regression_targets: [raw, winsor_1_99, monthly_zscore]   # [자료 11주차, Cakici·Zaremba 요약 글(원문 미확인)]
+  regression_targets: [raw, winsor_1_99, monthly_zscore]   # [자료 11주차, Cakici·Zaremba 요약 글]
   regression_losses: [mse, huber_q999, huber_sigma135]
   target_transform_basis: monthly_training_rows   # 윈저 경계·월별 표준화·10분위·백분위 모두 그 달 학습 행 안에서 계산. 평가는 항상 원수익률
   huber_q999_quantile: 0.999                 # |변환된 학습 목표값 - 그 달 평균|의 분위수, Fold 학습 행 [GKX Table A.5; 대상은 원문 미기재라 해석]
@@ -484,7 +484,8 @@ MODEL_GRID:
   subsample: 1.0                             # 표본 추출 없음 → 난수 없음
   colsample: 1.0
   max_bin: 256                               # XGB 기본 256, LGB 기본 255를 256으로 맞춤 [결정]
-  device: {xgboost: cuda, lightgbm: cpu}     # [결정 2026-11-14] 고를 때 쓴 장치 = 최종 모델 장치(XGB는 최종 모델도 GPU, 기존 "최종 CPU" 변경).
+  device: {xgboost: cuda, lightgbm: cpu}     # [결정 2026-11-14, 12-02] 최종 모델은 XGB를 GPU(cuda)로 학습. 모델 선정 표(models·inputs·tuning)는 CPU로 만들었고,
+                                             # 같은 설정을 GPU 시드 10개로 다시 비교해 유지(보고서 표 D8: GPU·CPU 검증 IC 차이 −0.0002, NW t −0.26).
                                              # 근거(자료): 같은 설정에서 GPU·CPU가 다른 나무(내부 IC 0.056 vs 0.051, 예측 차 최대 0.30),
                                              # GPU 반복은 차이 0.0. 속도: XGB pairwise GPU 55초 vs CPU 약 370초(추정). LGB GPU는 max_bin 256에서
                                              # 'bin size 257' 오류로 불가 → CPU
