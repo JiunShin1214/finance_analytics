@@ -1,0 +1,63 @@
+{
+  "main_commit": "c7edab3f707b19b6d7be995db7b23b4608bde662",
+  "source": "team shared Drive development data, downloaded 2026-12-08",
+  "source_hashes": {
+    "data/interim/panel.parquet": "5d6bbccbf457f4fb7958178c96b99a4d00970146cefb0e7c2cbb8bea07993754",
+    "data/interim/eligibility.parquet": "7314c85c7debf214792f2869b82072eef79a6a96b39730bc0e8a91b76754a487",
+    "data/processed/base_features.parquet": "499a74ee574b7cdcb6bc051493170843f0cbfb2e136f5f8f8dfdbb96e3e3b21c",
+    "data/processed/h1_components.parquet": "96e8049bb996aaffc9a833ebde16ea104d18d029deeb9afe53886cb8357c67b5",
+    "data/processed/h2.parquet": "8a504b7d02f5e961fe07302cb33ae30db17e67fefd92273311cc08019a598df1",
+    "data/processed/h4_epu_current.parquet": "458c08e439c572a96b0b75ce3eea34cf48058c46d35bf69abecc083f83b89abc"
+  },
+  "final_model": {
+    "kind": "xgb_pairwise",
+    "input_set": "base+h1+h3+h4",
+    "depth": 3,
+    "learning_rate": 0.01,
+    "trees": 500,
+    "max_trees": 500,
+    "overrides": {
+      "lambdarank_pair_method": "mean",
+      "lambdarank_num_pair_per_sample": 8,
+      "seed": 0,
+      "lambda": 1.0,
+      "colsample_bytree": 0.5
+    },
+    "train_window": "expanding"
+  },
+  "rows": 133876,
+  "months": 192,
+  "changed_input_columns": [
+    "x_epu_raw",
+    "x_h4_interaction"
+  ],
+  "new_epu_period": [
+    "1990-01",
+    "2026-07"
+  ],
+  "reference_mean_ic": 0.11702962161983806,
+  "team_model_replay": {
+    "rows": 133876,
+    "max_score_gap": 0.0,
+    "bit_exact": true
+  },
+  "new_epu_sha256": "5bdeb8151603158788d7deb0427dfae40ebe7dc9cfd3fbc96f4f42254794eeea",
+  "baseline_reproduction": {
+    "rows": 133876,
+    "max_score_gap": 0.0,
+    "max_monthly_ic_gap": 0.0,
+    "mean_ic": 0.11702962161983806,
+    "team_mean_ic": 0.11702962161983806,
+    "identical_model_files": 16,
+    "identical_h3_selections": 16,
+    "passed": true
+  },
+  "experiment_date": "2026-12-08",
+  "hardware": "Tesla T4",
+  "environment": {
+    "python": "3.12.10",
+    "xgboost": "3.4.1"
+  },
+  "scope": "2006-2021 development validation; no final-test raw data",
+  "bbd_source": "https://www.policyuncertainty.com/korea_bbd.html"
+}
